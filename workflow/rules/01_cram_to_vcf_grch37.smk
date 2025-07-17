@@ -29,37 +29,34 @@ shell.executable("/bin/bash")
 shell.prefix("set -euo pipefail;")
 
 #--- FUNCTION VARIABLE DECLARATION ---#
-def get_sample_crams(sample_manifest, sample_map, individual):
+def get_sample_crams(sample_manifest, individual):
     """
-    Function will subset sample_map (TSV) to only rows where individual_id == individual.
-    For each sample_accession_id in the subset, it will create a dictionary mapping each
-    sample_accession_id to a list of associated CRAM file_names.
+    Function will subset sample_manifest (TSV) to only rows where RG_DS == individual.
+    For each sample_accession_id in the subset, any line with "True" in the fields "DS_MISMATCH",
+    "MULTIPLE_INDIVIDUALS", or "RG_SM_MISMATCH" will be removed. Finally, the function will create
+    a dictionary mapping each RG_SM to a list of associated CRAM file_basenames.
     """
-    # Read the sample manifest and sample map files
+    crams_dict = {}
+    # Read the sample manifest
     df = pd.read_csv(sample_manifest, sep='\t')
-    sample_map_df = pd.read_csv(sample_map, sep='\t')
 
-    # Filter sample_map for the individual of interest
-    individual_samples = sample_map_df[sample_map_df['individual_id'] == individual]
-    
-    # Merge with the sample manifest to get CRAM file names
-    merged_df = pd.merge(individual_samples, df, on='sample_accession_id', how='left')
+    # Filter manifest for the individual of interest
+    individual_samples = df[df['RG_DS'] == individual]
 
-    # Check if any sample_accession_id in individual_samples is still present in other_samples
-    # If present, raise warning and remove that sample_accession_id from merged_df
-    other_samples = sample_map_df[sample_map_df['individual_id'] != individual]
-    for sample_id in individual_samples['sample_accession_id']:
-        if sample_id in other_samples['sample_accession_id'].values:
-            print(f"WARNING: Sample <{sample_id}> is present in multiple individuals. Skipping...")
-            merged_df = merged_df[merged_df['sample_accession_id'] != sample_id]
+    # Remove samples where DS_MISMATCH, MULTIPLE_INDIVIDUALS, or RG_SM_MISMATCH is True
+    # This assumes these columns are boolean or string with "True"/"False"
+    individual_samples = individual_samples[
+        (individual_samples['DS_MISMATCH'] != True) &
+        (individual_samples['MULTIPLE_INDIVIDUALS'] != True) &
+        (individual_samples['RG_SM_MISMATCH'] != True)
+    ]
 
-    # Print debug information
-    # print(f"DEBUG: Merged DataFrame for individual '{individual}':\n{merged_df}")
-    # print(f"DEBUG: Unique individual_id: {individual_samples['individual_id'].unique()}")
-    # print(f"DEBUG: Unique study_accession_id: {individual_samples['study_accession_id'].unique()}")
+    # If no samples are found for the individual, return error
+    if individual_samples.empty:
+        raise ValueError(f"No samples found for individual '{individual}' in the sample manifest.")
 
-    # Create a dictionary mapping sample_accession_id to list of CRAM file_names
-    crams_dict = merged_df.groupby('sample_accession_id')['file_name'].apply(list).to_dict()
+    # Create a dictionary mapping RG_SM to list of CRAM file_names
+    crams_dict = individual_samples.groupby('RG_SM')['file_basename'].apply(list).to_dict()
     return crams_dict
 
 #--- STATIC VARIABLE DECLARATION ---#
@@ -69,7 +66,6 @@ individual = config["individual"] # individual to process
 #--- DYNAMIC VARIABLE DECLARATION ---#
 # Read the sample manifest to get the CRAM files for each sample
 sample_crams = get_sample_crams(sample_manifest = config["sample_manifest"],
-                                sample_map = config["sample_map"],
                                 individual = individual)
 
 #--- RULES ---#
@@ -79,12 +75,13 @@ localrules:
 
 rule index_crams:
     input:
-        cram = lambda wildcards: [
+        cram = [
             f"{config['input_directory']}/{cram}".replace(" ","")
-            for cram in sample_crams[wildcards.sample]
+            for cram_list in sample_crams.values()
+            for cram in cram_list
         ]
     output:
-        crai = temp(config["output"]["directory"] + "/crai/{sample}.cram.crai")
+        crai = temp(config["output"]["directory"] + "/crai/{input_file}.cram.crai")
     shell:
         """
         samtools index \

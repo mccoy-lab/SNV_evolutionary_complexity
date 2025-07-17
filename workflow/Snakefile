@@ -58,33 +58,34 @@ pathlib.Path("logs/").mkdir(parents=True, exist_ok=True)
 include: "rules/01_cram_to_vcf_grch37.smk" # This snakefile handles the conversion of CRAM files to VCF files using GATK HaplotypeCaller and subsequent lifting over to GRCh38.
 
 #--- FUNCTION VARIABLE DECLARATION ---#
-# def get_sample_crams(sample_manifest):
-#     """
-#     Reads a TSV file and returns a dictionary mapping each unique 'sample_accession_id'
-#     to a list of associated 'file_name's.
-#     """
-#     df = pd.read_csv(sample_manifest, sep='\t')
-#     crams_dict = df.groupby('sample_accession_id')['file_name'].apply(list).to_dict()
-#     return crams_dict
-
-def get_sample_crams(sample_manifest, sample_map, individual):
+def get_sample_crams(sample_manifest, individual):
     """
-    Function will subset sample_map (TSV) to only rows where individual_id == individual.
-    For each sample_accession_id in the subset, it will create a dictionary mapping each
-    sample_accession_id to a list of associated CRAM file_names.
+    Function will subset sample_manifest (TSV) to only rows where RG_DS == individual.
+    For each sample_accession_id in the subset, any line with "True" in the fields "DS_MISMATCH",
+    "MULTIPLE_INDIVIDUALS", or "RG_SM_MISMATCH" will be removed. Finally, the function will create
+    a dictionary mapping each RG_SM to a list of associated CRAM file_basenames.
     """
-    # Read the sample manifest and sample map files
+    crams_dict = {}
+    # Read the sample manifest
     df = pd.read_csv(sample_manifest, sep='\t')
-    sample_map_df = pd.read_csv(sample_map, sep='\t')
 
-    # Filter sample_map for the individual of interest
-    individual_samples = sample_map_df[sample_map_df['individual_id'] == individual]
-    
-    # Merge with the sample manifest to get CRAM file names
-    merged_df = pd.merge(individual_samples, df, on='sample_accession_id', how='left')
-    
-    # Create a dictionary mapping sample_accession_id to list of CRAM file_names
-    crams_dict = merged_df.groupby('sample_accession_id')['file_name'].apply(list).to_dict()
+    # Filter manifest for the individual of interest
+    individual_samples = df[df['RG_DS'] == individual]
+
+    # Remove samples where DS_MISMATCH, MULTIPLE_INDIVIDUALS, or RG_SM_MISMATCH is True
+    # This assumes these columns are boolean or string with "True"/"False"
+    individual_samples = individual_samples[
+        (individual_samples['DS_MISMATCH'] != True) &
+        (individual_samples['MULTIPLE_INDIVIDUALS'] != True) &
+        (individual_samples['RG_SM_MISMATCH'] != True)
+    ]
+
+    # If no samples are found for the individual, return error
+    if individual_samples.empty:
+        raise ValueError(f"No samples found for individual '{individual}' in the sample manifest.")
+
+    # Create a dictionary mapping RG_SM to list of CRAM file_names
+    crams_dict = individual_samples.groupby('RG_SM')['file_basename'].apply(list).to_dict()
     return crams_dict
 
 #--- STATIC VARIABLE DECLARATION ---#
@@ -93,9 +94,8 @@ individual = config["individual"] # individual to process
 
 #--- DYNAMIC VARIABLE DECLARATION ---#
 # Read the sample manifest to get the CRAM files for each sample
-sample_crams = get_sample_crams(config["sample_manifest"],
-                                config["sample_map"],
-                                individual)
+sample_crams = get_sample_crams(sample_manifest = config["sample_manifest"],
+                                individual = individual)
 
 #--- RULES ---#
 localrules:
@@ -103,10 +103,10 @@ localrules:
 
 rule all:
     input:
-        # expand(config["output"]["directory"] + "/" + config["individual"] + "/gVCFs/{sample}.{scatter}.g.vcf.gz.tbi",
-        #         sample=list(sample_crams.keys()),
-        #         scatter = ["{0:0{width}d}".format(i, width=len(str(config['run_params']['scatter_count'])) + 1) 
-        #                         for i in range(config['run_params']['scatter_count'])])
+        expand(config["output"]["directory"] + "/" + config["individual"] + "/gVCFs/{sample}.{scatter}.g.vcf.gz.tbi",
+                sample=list(sample_crams.keys()),
+                scatter = ["{0:0{width}d}".format(i, width=len(str(config['run_params']['scatter_count'])) + 1) 
+                                for i in range(config['run_params']['scatter_count'])]),
         expand(config["output"]["directory"] + "/" + config["individual"] + "/genotypes/{scatter}.vcf.gz",
                 scatter = ["{0:0{width}d}".format(i, width=len(str(config['run_params']['scatter_count'])) + 1) 
                                 for i in range(config['run_params']['scatter_count'])])

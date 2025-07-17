@@ -1,7 +1,6 @@
-input_directory: "output"
-individual: "CB001"
-sample_manifest: "config/sample_file.tsv"
-sample_map: "config/individual_sample_map.tsv"
+input_directory: "/vast/rmccoy22/mtassia1/scm_analysis_datasets_05082025/EGAD00001007851/crams"
+individual: "EGAS00001003397"
+sample_manifest: "config/readgroup_combined_with_metadata.tsv"
 genome_reference:
   grch37: "resources/hs37d5.fa"
   grch38: "resources/GRCh38.d1.vd1.fa"
