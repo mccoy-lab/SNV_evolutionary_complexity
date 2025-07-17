@@ -1,0 +1,33 @@
+input_directory: "output"
+individual: "CB001"
+sample_manifest: "config/sample_file.tsv"
+sample_map: "config/individual_sample_map.tsv"
+genome_reference:
+  grch37: "resources/hs37d5.fa"
+  grch38: "resources/GRCh38.d1.vd1.fa"
+output:
+  directory: "/vast/rmccoy22/mtassia1/scm_analysis_datasets_05082025/EGAD00001007851/smk/output"
+run_params:
+  coverage_threshold: 2 
+  sensitivity_threshold: 0.5
+  dist_threshold: 10
+  vaf_lrt_pthreshold: 0.05
+  genomic_db_batch_size: 50
+  scatter_count: 100
+  gatk:
+    threads: 16
+    mem_mb: 64000
+  samtools:
+    threads: 16
+    mem_mb: 64000
+  bwa:
+    threads: 16
+    mem_mb: 64000
+  bcftools:
+    threads: 8
+    mem_mb: 32000
+  somatic_filter:
+    threads: 16
+  telseq:
+    threads: 8
+    mem_mb: 32000
