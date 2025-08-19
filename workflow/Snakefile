@@ -103,10 +103,7 @@ localrules:
 
 rule all:
     input:
-        expand(config["output"]["directory"] + "/" + config["individual"] + "/gVCFs/{sample}.{scatter}.g.vcf.gz.tbi",
-                sample=list(sample_crams.keys()),
-                scatter = ["{0:0{width}d}".format(i, width=len(str(config['run_params']['scatter_count'])) + 1) 
-                                for i in range(config['run_params']['scatter_count'])]),
-        expand(config["output"]["directory"] + "/" + config["individual"] + "/genotypes/{scatter}.vcf.gz",
+        expand(config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/{scatter}.grch38.vcf.gz",
                 scatter = ["{0:0{width}d}".format(i, width=len(str(config['run_params']['scatter_count'])) + 1) 
                                 for i in range(config['run_params']['scatter_count'])])
+        

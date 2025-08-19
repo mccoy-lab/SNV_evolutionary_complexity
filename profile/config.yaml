@@ -11,7 +11,7 @@ cluster:
     --parsable
 default-resources:
   - partition="parallel"
-  - account="rmccoy22-condo"
+  - account="rmccoy22"
   - mem_mb=1000
   - time="1:00:00"
 restart-times: 1

@@ -68,20 +68,23 @@ individual = config["individual"] # individual to process
 sample_crams = get_sample_crams(sample_manifest = config["sample_manifest"],
                                 individual = individual)
 
+# Test output for sample mapping
+# print("Sample CRAMs:") # Print the sample names and their associated CRAM files
+# for i in sample_crams.keys():
+#     print(i,": ", sample_crams[i]) # Print the sample names and their associated CRAM files
+# print("Total samples:", len(sample_crams)) # Print the total number of samples
+
 #--- RULES ---#
 localrules:
     create_intervals,
+    create_reference_index,
     create_namemap
 
 rule index_crams:
     input:
-        cram = [
-            f"{config['input_directory']}/{cram}".replace(" ","")
-            for cram_list in sample_crams.values()
-            for cram in cram_list
-        ]
+        cram = lambda wildcards: f"{config['input_directory']}/{wildcards.input_file}".replace(" ","")
     output:
-        crai = temp(config["output"]["directory"] + "/crai/{input_file}.cram.crai")
+        crai = config["output"]["directory"] + "/" + config["individual"] + "/tmp/crai/{input_file}.crai"
     shell:
         """
         samtools index \
@@ -91,17 +94,14 @@ rule index_crams:
         """
 
 rule create_reference_index:
-# create fasta indices for haplotype caller if they do not exist
+# create fasta indices for haplotypecaller if they do not exist
     input:
         ref = config['genome_reference']['grch37']
     output:
         index = config['genome_reference']['grch37'] + ".fai",
         dictionary = config['genome_reference']['grch37'].replace(".fa", ".dict")
     conda:
-        "../envs/analysis_env.yaml"
-    resources:
-        mem_mb = config['run_params']['gatk']['mem_mb'],
-        time = "2:00:00"
+        "../envs/01_cram_to_vcf.yaml"
     shell:
         """
         samtools faidx {input.ref}
@@ -114,9 +114,9 @@ rule create_intervals:
     input:
         ref = config['genome_reference']['grch37']
     output:
-        intervals = temp(expand(config["output"]["directory"] + "/" + config["individual"] + "/tmp/genomic_intervals/{scatter}-scattered.interval_list",
+        intervals = expand(config["output"]["directory"] + "/" + config["individual"] + "/tmp/genomic_intervals/{scatter}-scattered.interval_list",
                             scatter = ["{0:0{width}d}".format(i, width = len(str(config['run_params']['scatter_count'])) + 1) 
-                                for i in range(config['run_params']['scatter_count'])]))
+                                for i in range(config['run_params']['scatter_count'])])
     params:
         scatter_count = config["run_params"]["scatter_count"],
         chroms = " ".join(f"-L {c}" for c in chroms),
@@ -124,7 +124,7 @@ rule create_intervals:
     log:
         stderr = "logs/create_intervals.log"
     conda:
-        "../envs/analysis_env.yaml"
+        "../envs/01_cram_to_vcf.yaml"
     shell:
         """
         gatk SplitIntervals \
@@ -142,7 +142,7 @@ rule haplotypecaller:
             for cram in sample_crams[wildcards.sample]
         ],
         crais = lambda wildcards: [
-            f"{config['output']['directory']}/crai/{pathlib.Path(cram).stem}.cram.crai".replace(" ","")
+            f"{config["output"]["directory"]}/{config["individual"]}/tmp/crai/{pathlib.Path(cram).stem}.cram.crai".replace(" ","")
             for cram in sample_crams[wildcards.sample]
         ],
         ref = config['genome_reference']['grch37'],
@@ -153,11 +153,11 @@ rule haplotypecaller:
         gVCF = config["output"]["directory"] + "/" + config["individual"] + "/gVCFs/{sample}.{scatter}.g.vcf.gz",
         index = config["output"]["directory"] + "/" + config["individual"] + "/gVCFs/{sample}.{scatter}.g.vcf.gz.tbi",
     conda:
-        "../envs/analysis_env.yaml"
+        "../envs/01_cram_to_vcf.yaml"
     threads:
-        config['run_params']['gatk']['threads']
+        config['run_params']['haplotypecaller']['threads']
     resources:
-        mem_mb = config['run_params']['gatk']['mem_mb'],
+        mem_mb = config['run_params']['haplotypecaller']['mem_mb'],
         time = "24:00:00"
     shell:
         """
@@ -170,6 +170,9 @@ rule haplotypecaller:
         for file in {input.crais}; do
             crai_inputs+="--read-index $file "
         done
+
+        echo "processing $cram_inputs..."
+        echo "processing $crai_inputs..."
 
         #* Run HaplotypeCaller
         gatk HaplotypeCaller --java-options "-Xmx{resources.mem_mb}m" \
@@ -191,7 +194,7 @@ rule create_namemap:
     output:
         namemap = temp(config["output"]["directory"] + "/" + config['individual'] + "/tmp/{scatter}_GenDB.namemap.txt")
     conda:
-        "../envs/analysis_env.yaml"
+        "../envs/01_cram_to_vcf.yaml"
     shell:
         """
         #* Create empty namemap for appending
@@ -217,16 +220,19 @@ rule genomicDBimport:
         db = temp(directory(config["output"]["directory"] + "/" + config['individual'] + "/tmp/{scatter}_GenDB"))
     params:
         batch_size = config["run_params"]["genomic_db_batch_size"],
-        tmp_dir = config["output"]["directory"] + "/tmp"
+        tmp_dir = config["output"]["directory"] + "/" + config["individual"] + "/tmp/genDB_tmp_{scatter}"
     conda:
-        "../envs/analysis_env.yaml"
+        "../envs/01_cram_to_vcf.yaml"
     threads:
-        config['run_params']['gatk']['threads']
+        config['run_params']['genomicDBimport']['threads']
     resources:
-        mem_mb = config['run_params']['gatk']['mem_mb'],
+        mem_mb = config['run_params']['genomicDBimport']['mem_mb'],
         time = "72:00:00"
     shell:
         """
+        #* Make tmp directory
+        mkdir {params.tmp_dir}
+
         #* Import gVCFs into GenomicsDB using namemap
         gatk GenomicsDBImport \
             --java-options "-Xmx{resources.mem_mb}m" \
@@ -237,6 +243,11 @@ rule genomicDBimport:
             --tmp-dir {params.tmp_dir} \
             --verbosity DEBUG \
             --reader-threads {threads}
+
+        #* If tmp directory exists, remove it
+        if [ -d {params.tmp_dir} ]; then
+            rm -rf {params.tmp_dir}
+        fi
         """
 
 rule genotype_gvcfs:
@@ -248,11 +259,11 @@ rule genotype_gvcfs:
         vcf = config["output"]["directory"] + "/" + config["individual"] + "/genotypes/{scatter}.vcf.gz",
         index = config["output"]["directory"] + "/" + config["individual"] + "/genotypes/{scatter}.vcf.gz.tbi"
     conda:
-        "../envs/analysis_env.yaml"
+        "../envs/01_cram_to_vcf.yaml"
     threads:
-        config['run_params']['gatk']['threads']
+        config['run_params']['genotype_gvcfs']['threads']
     resources:
-        mem_mb = config['run_params']['gatk']['mem_mb'],
+        mem_mb = config['run_params']['genotype_gvcfs']['mem_mb'],
         time = "48:00:00"
     shell:
         """
@@ -261,4 +272,36 @@ rule genotype_gvcfs:
             -R {input.ref} \
             -V gendb://{input.db} \
             -O {output.vcf}
+        """
+
+rule liftover_vcfs:
+# Liftover GRCh37 VCF to GRCh38 using bcftools LiftOver
+    input:
+        vcf = rules.genotype_gvcfs.output.vcf,
+        vcf_index = rules.genotype_gvcfs.output.index,
+        chain = config['genome_reference']['chain'],
+        grch37 = config['genome_reference']['grch37'],
+        grch38 = config['genome_reference']['grch38']
+    output:
+        reject = config["output"]["directory"] + "/" + config["individual"] + "/liftover/failed/{scatter}.reject.vcf.gz",
+        lifted = config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/{scatter}.grch38.vcf.gz",
+        lifted_idx = config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/{scatter}.grch38.vcf.gz.tbi"
+    conda:
+        "../envs/01_liftover.yaml"
+    threads:
+        config['run_params']['liftover']['threads']
+    resources:
+        mem_mb = config['run_params']['liftover']['mem_mb'],
+        time = "4:00:00"
+    shell:
+        """
+        bcftools +liftover --no-version -Ou {input.vcf} -- \
+            -s {input.grch37} \
+            -f {input.grch38} \
+            -c {input.chain} \
+            --reject {output.reject} \
+            --reject-type z \
+            --write-src |\
+        bcftools sort -O z -o {output.lifted}
+        bcftools index --tbi {output.lifted}
         """
