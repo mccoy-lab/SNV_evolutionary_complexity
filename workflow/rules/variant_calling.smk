@@ -12,11 +12,8 @@ USAGE:
     snakemake --configfile config/config.yaml --profile /path/to/profile_dir/ --use-conda --cores 16 -p # local
 
 DESCRIPTION:
-    This pipeline is designed to reanalze data from the EGAD00001007851 dataset (will be co-opted for other Sanger group HSPC datasets).
-    Specifically, given a set of CRAM files, this pipeline will variant call them using GATK HaplotypeCaller and produce a VCF file with annotated variants,
-    then the VCF output that is referenced to GRCh37 will be lifted over to GRCh38 using Picard's LiftoverVcf tool.
-    
-    The output will be piplined to a subsequent snakemake workflow that will perform additional analyses (somatic variant filtering, phylogenetic prep, and SCM).
+    This pipeline is designed to reanalze CRAM data from the EGAD00001007851 dataset (will be co-opted for other Sanger group HSPC datasets).
+    Specifically, given a set of CRAM files, this pipeline will perform variant calling using GATK's germline genotyping pipeline.
 """
 
 #--- LIBRARY IMPORTS ---#
@@ -84,7 +81,7 @@ rule index_crams:
     input:
         cram = lambda wildcards: f"{config['input_directory']}/{wildcards.input_file}".replace(" ","")
     output:
-        crai = config["output"]["directory"] + "/" + config["individual"] + "/tmp/crai/{input_file}.crai"
+        crai = temp(config["output"]["directory"] + "/" + config["individual"] + "/tmp/crai/{input_file}.crai")
     shell:
         """
         samtools index \
@@ -101,7 +98,7 @@ rule create_reference_index:
         index = config['genome_reference']['grch37'] + ".fai",
         dictionary = config['genome_reference']['grch37'].replace(".fa", ".dict")
     conda:
-        "../envs/01_cram_to_vcf.yaml"
+        "../envs/variant_calling.yaml"
     shell:
         """
         samtools faidx {input.ref}
@@ -114,9 +111,12 @@ rule create_intervals:
     input:
         ref = config['genome_reference']['grch37']
     output:
-        intervals = expand(config["output"]["directory"] + "/" + config["individual"] + "/tmp/genomic_intervals/{scatter}-scattered.interval_list",
-                            scatter = ["{0:0{width}d}".format(i, width = len(str(config['run_params']['scatter_count'])) + 1) 
-                                for i in range(config['run_params']['scatter_count'])])
+        intervals = temp(
+                            expand(config["output"]["directory"] + "/" + config["individual"] + "/tmp/genomic_intervals/{scatter}-scattered.interval_list",
+                                   scatter = ["{0:0{width}d}".format(i, width = len(str(config['run_params']['scatter_count'])) + 1) 
+                                              for i in range(config['run_params']['scatter_count'])]
+                                  )
+                        )
     params:
         scatter_count = config["run_params"]["scatter_count"],
         chroms = " ".join(f"-L {c}" for c in chroms),
@@ -124,7 +124,7 @@ rule create_intervals:
     log:
         stderr = "logs/create_intervals.log"
     conda:
-        "../envs/01_cram_to_vcf.yaml"
+        "../envs/variant_calling.yaml"
     shell:
         """
         gatk SplitIntervals \
@@ -150,10 +150,10 @@ rule haplotypecaller:
         ref_dict = rules.create_reference_index.output.dictionary,
         interval = config["output"]["directory"] + "/" + config["individual"] + "/tmp/genomic_intervals/{scatter}-scattered.interval_list"
     output:
-        gVCF = config["output"]["directory"] + "/" + config["individual"] + "/gVCFs/{sample}.{scatter}.g.vcf.gz",
-        index = config["output"]["directory"] + "/" + config["individual"] + "/gVCFs/{sample}.{scatter}.g.vcf.gz.tbi",
+        gVCF = temp(config["output"]["directory"] + "/" + config["individual"] + "/gVCFs/{sample}.{scatter}.g.vcf.gz"),
+        index = temp(config["output"]["directory"] + "/" + config["individual"] + "/gVCFs/{sample}.{scatter}.g.vcf.gz.tbi")
     conda:
-        "../envs/01_cram_to_vcf.yaml"
+        "../envs/variant_calling.yaml"
     threads:
         config['run_params']['haplotypecaller']['threads']
     resources:
@@ -194,7 +194,7 @@ rule create_namemap:
     output:
         namemap = temp(config["output"]["directory"] + "/" + config['individual'] + "/tmp/{scatter}_GenDB.namemap.txt")
     conda:
-        "../envs/01_cram_to_vcf.yaml"
+        "../envs/variant_calling.yaml"
     shell:
         """
         #* Create empty namemap for appending
@@ -222,7 +222,7 @@ rule genomicDBimport:
         batch_size = config["run_params"]["genomic_db_batch_size"],
         tmp_dir = config["output"]["directory"] + "/" + config["individual"] + "/tmp/genDB_tmp_{scatter}"
     conda:
-        "../envs/01_cram_to_vcf.yaml"
+        "../envs/variant_calling.yaml"
     threads:
         config['run_params']['genomicDBimport']['threads']
     resources:
@@ -259,7 +259,7 @@ rule genotype_gvcfs:
         vcf = config["output"]["directory"] + "/" + config["individual"] + "/genotypes/{scatter}.vcf.gz",
         index = config["output"]["directory"] + "/" + config["individual"] + "/genotypes/{scatter}.vcf.gz.tbi"
     conda:
-        "../envs/01_cram_to_vcf.yaml"
+        "../envs/variant_calling.yaml"
     threads:
         config['run_params']['genotype_gvcfs']['threads']
     resources:
@@ -287,7 +287,7 @@ rule liftover_vcfs:
         lifted = config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/{scatter}.grch38.vcf.gz",
         lifted_idx = config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/{scatter}.grch38.vcf.gz.tbi"
     conda:
-        "../envs/01_liftover.yaml"
+        "../envs/liftover.yaml"
     threads:
         config['run_params']['liftover']['threads']
     resources:
@@ -304,4 +304,36 @@ rule liftover_vcfs:
             --write-src |\
         bcftools sort -O z -o {output.lifted}
         bcftools index --tbi {output.lifted}
+        """
+
+rule concatonate_vcfs:
+    input:
+        vcfs = expand(config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/{scatter}.grch38.vcf.gz",
+                                scatter = ["{0:0{width}d}".format(i, width=len(str(config['run_params']['scatter_count'])) + 1) 
+                                for i in range(config['run_params']['scatter_count'])])
+    output:
+        vcf = config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/" + config["individual"] + ".grch38.vcf.gz",
+        input_list = temp(config["output"]["directory"] + "/" + config["individual"] + "/tmp/input.list")
+    conda:
+        "../envs/variant_calling.yaml"
+    threads:
+        config['run_params']['concatonate_vcfs']['threads']
+    resources:
+        mem_mb = config['run_params']['concatonate_vcfs']['mem_mb'],
+        time = "24:00:00"
+    shell:
+        """
+        #* Create input list for appending in loop below
+        touch {output.input_list}
+
+        #* Append each chromosomal VCF to the input list
+        for file in {input.vcfs}; do
+            printf "$file\n" >> {output.input_list}
+        done
+
+        #* Merge VCFs
+        gatk MergeVcfs \
+            --java-options "-Xmx{resources.mem_mb}m" \
+            -I {output.input_list} \
+            -O {output.vcf}
         """

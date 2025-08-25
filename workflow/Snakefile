@@ -1,35 +1,37 @@
-
 #!/usr/bin/env python3
 
 """
 TITLE:
-    Somatic variant calling for blood clones
+    Detecting somatic variants with complex evolutionary histories using SCM on clone-based WGS data
 
 AUTHORS:
     M. Tassia
 
 DESCRIPTION:
-    This pipeline is designed to call somatic variants for a population of blood clones.
-    In addition to sequencing, mapping, variant calling stats, the major products of this
-    pipeline are:
-        1. A somatic VCF file with annotated variants
-        2. A VCF of somatic SNPs for phylogenetic analysis
+    This pipeline is designed to process clone-based WGS data (BAM/CRAM format) for variant calling.
+    These data will then be filtered for somatic variants using a collection of filtering algorithms,
+    submitted for phylogenetic inference, and then the evolutionary history of each somatic variant
+    will be inferred using SCM.
+    
+    The primary outputs from this pipeline are:
+        1. VCF with all genetic variants
+        2. VCF with somatic variants
+        3. Phylogenetic tree and best-fit parameters
+        4. HDF5 with the SCM data
 
 DIRECTORY STRUCTURE:
-    .
     ├── config
-    │   └── config.yaml
-    ├── logs
+    │   |── config.yaml
+    │   └── manifest.yaml
+    ├── output
+    │   └── <...>
     ├── profile
     │   └── config.yaml
-    ├── rules
-    │   └── map_clones.smk
     └── workflow
         |── envs
-        |   |── analysis_env.yaml
-        |   └── stats_env.yaml
+        |   └── <...>.yaml
         |── rules
-        |   └── map_clones.smk
+        |   └── <...>.smk
         |── scripts
         |   └── ...
         └── Snakefile
@@ -47,15 +49,11 @@ import pathlib
 shell.executable("/bin/bash")
 shell.prefix("set -euo pipefail;")
 
-# # Check if config file is provided
-# if not config:
-#     raise ValueError("ERROR: No config file provided. Please provide a config file using --configfile.")
-
 # Create a log directory
 pathlib.Path("logs/").mkdir(parents=True, exist_ok=True)
 
 # Include rules:
-include: "rules/01_cram_to_vcf_grch37.smk" # This snakefile handles the conversion of CRAM files to VCF files using GATK HaplotypeCaller and subsequent lifting over to GRCh38.
+include: "rules/variant_calling.smk" # This snakefile handles the conversion of CRAM files to VCF files using GATK HaplotypeCaller and subsequent lifting over to GRCh38.
 
 #--- FUNCTION VARIABLE DECLARATION ---#
 def get_sample_crams(sample_manifest, individual):
@@ -103,7 +101,9 @@ localrules:
 
 rule all:
     input:
-        expand(config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/{scatter}.grch38.vcf.gz",
-                scatter = ["{0:0{width}d}".format(i, width=len(str(config['run_params']['scatter_count'])) + 1) 
-                                for i in range(config['run_params']['scatter_count'])])
+        scattered_lifted_vcfs = expand(config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/{scatter}.grch38.vcf.gz",
+                                scatter = ["{0:0{width}d}".format(i, width=len(str(config['run_params']['scatter_count'])) + 1) 
+                                           for i in range(config['run_params']['scatter_count'])]
+                                ),
+        concat_lifted_vcf = config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/" + config["individual"] + ".grch38.vcf.gz"
         

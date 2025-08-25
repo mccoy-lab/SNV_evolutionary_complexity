@@ -1,6 +1,6 @@
 input_directory: "/vast/rmccoy22/mtassia1/scm_analysis_datasets_05082025/EGAD00001007851/crams"
 individual: "EGAS00001003397"
-sample_manifest: "config/readgroup_combined_with_metadata.tsv"
+sample_manifest: "config/manifest.tsv"
 genome_reference:
   grch37: "resources/hs37d5.fa"
   grch38: "resources/GRCh38.d1.vd1.fa"
@@ -26,11 +26,6 @@ run_params:
   liftover:
     threads: 4
     mem_mb: 32000
-  bcftools:
-    threads: 8
-    mem_mb: 32000
-  somatic_filter:
-    threads: 8
-  telseq:
-    threads: 8
-    mem_mb: 32000
+  concatonate_vcfs:
+    threads: 16
+    mem_mb: 64000
