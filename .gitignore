@@ -3,5 +3,6 @@ sandbox/
 resources/
 logs/
 output/
+output
 .snakemake/
 .vscode/
