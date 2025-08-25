@@ -1,0 +1,7 @@
+output/
+sandbox/
+resources/
+logs/
+output/
+.snakemake/
+.vscode/

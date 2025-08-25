@@ -1,0 +1,6 @@
+name: liftover
+channels:
+  - bioconda
+dependencies:
+  - bcftools-liftover-plugin
+
