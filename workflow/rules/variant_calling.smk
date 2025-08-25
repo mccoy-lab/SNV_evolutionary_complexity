@@ -256,8 +256,8 @@ rule genotype_gvcfs:
         db = rules.genomicDBimport.output.db,
         ref = config['genome_reference']['grch37']
     output:
-        vcf = config["output"]["directory"] + "/" + config["individual"] + "/genotypes/{scatter}.vcf.gz",
-        index = config["output"]["directory"] + "/" + config["individual"] + "/genotypes/{scatter}.vcf.gz.tbi"
+        vcf = temp(config["output"]["directory"] + "/" + config["individual"] + "/genotypes/{scatter}.vcf.gz"),
+        index = temp(config["output"]["directory"] + "/" + config["individual"] + "/genotypes/{scatter}.vcf.gz.tbi")
     conda:
         "../envs/variant_calling.yaml"
     threads:
@@ -312,7 +312,7 @@ rule concatonate_vcfs:
                                 scatter = ["{0:0{width}d}".format(i, width=len(str(config['run_params']['scatter_count'])) + 1) 
                                 for i in range(config['run_params']['scatter_count'])])
     output:
-        vcf = config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/" + config["individual"] + ".grch38.vcf.gz",
+        vcf = config["output"]["directory"] + "/" + config["individual"] + "/" + config["individual"] + ".grch38.vcf.gz",
         input_list = temp(config["output"]["directory"] + "/" + config["individual"] + "/tmp/input.list")
     conda:
         "../envs/variant_calling.yaml"
@@ -337,3 +337,24 @@ rule concatonate_vcfs:
             -I {output.input_list} \
             -O {output.vcf}
         """
+
+rule split_multiallelic:
+# Split all multiallelic records into separate records
+    input:
+        vcf = rules.concatonate_vcfs.output.vcf
+    output:
+        vcf = config["output"]["directory"] + "/" + config["individual"] + "/" + config["individual"] + ".grch38.split.vcf.gz",
+        index = config["output"]["directory"] + "/" + config["individual"] + "/" + config["individual"] + ".grch38.split.vcf.gz.tbi"
+    conda:
+        "../envs/variant_calling.yaml"
+    threads:
+        config['run_params']['concatonate_vcfs']['threads']
+    resources:
+        mem_mb = config['run_params']['concatonate_vcfs']['mem_mb'],
+        time = "24:00:00"
+    shell:
+        """
+        bcftools norm -m -any --threads {threads} -O z -o {output.vcf} {input.vcf}
+        bcftools index --tbi --threads {threads} {output.vcf}
+        """
+
