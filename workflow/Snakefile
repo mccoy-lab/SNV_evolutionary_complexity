@@ -101,10 +101,9 @@ localrules:
 
 rule all:
     input:
-        scattered_lifted_vcfs = expand(config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/{scatter}.grch38.vcf.gz",
-                                       scatter = ["{0:0{width}d}".format(i, width=len(str(config['run_params']['scatter_count'])) + 1) 
-                                                  for i in range(config['run_params']['scatter_count'])]
-                                       ),
-        concat_lifted_vcf = config["output"]["directory"] + "/" + config["individual"] + "/" + config["individual"] + ".grch38.vcf.gz",
+        # scattered_lifted_vcfs = expand(config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/{scatter}.grch38.vcf.gz",
+        #                                scatter = ["{0:0{width}d}".format(i, width=len(str(config['run_params']['scatter_count'])) + 1) 
+        #                                           for i in range(config['run_params']['scatter_count'])]
+        #                                ),
         split_multiallelic = config["output"]["directory"] + "/" + config["individual"] + "/" + config["individual"] + ".grch38.split.vcf.gz"
         

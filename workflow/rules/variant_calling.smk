@@ -66,16 +66,17 @@ sample_crams = get_sample_crams(sample_manifest = config["sample_manifest"],
                                 individual = individual)
 
 # Test output for sample mapping
-# print("Sample CRAMs:") # Print the sample names and their associated CRAM files
-# for i in sample_crams.keys():
-#     print(i,": ", sample_crams[i]) # Print the sample names and their associated CRAM files
-# print("Total samples:", len(sample_crams)) # Print the total number of samples
+print("Sample CRAMs:") # Print the sample names and their associated CRAM files
+for i in sample_crams.keys():
+    print(i,": ", sample_crams[i]) # Print the sample names and their associated CRAM files
+print("Total samples:", len(sample_crams)) # Print the total number of samples
 
 #--- RULES ---#
 localrules:
     create_intervals,
     create_reference_index,
-    create_namemap
+    create_namemap,
+    checkpoint_intervals
 
 rule index_crams:
     input:
@@ -109,14 +110,12 @@ rule create_reference_index:
 
 rule create_intervals:
     input:
-        ref = config['genome_reference']['grch37']
+        ref = config['genome_reference']['grch37'],
+        ref_dict = rules.create_reference_index.output.dictionary
     output:
-        intervals = temp(
-                            expand(config["output"]["directory"] + "/" + config["individual"] + "/tmp/genomic_intervals/{scatter}-scattered.interval_list",
+        intervals = expand(config["output"]["directory"] + "/" + config["individual"] + "/tmp/genomic_intervals/{scatter}-scattered.interval_list",
                                    scatter = ["{0:0{width}d}".format(i, width = len(str(config['run_params']['scatter_count'])) + 1) 
-                                              for i in range(config['run_params']['scatter_count'])]
-                                  )
-                        )
+                                              for i in range(config['run_params']['scatter_count'])])
     params:
         scatter_count = config["run_params"]["scatter_count"],
         chroms = " ".join(f"-L {c}" for c in chroms),
@@ -142,13 +141,13 @@ rule haplotypecaller:
             for cram in sample_crams[wildcards.sample]
         ],
         crais = lambda wildcards: [
-            f"{config["output"]["directory"]}/{config["individual"]}/tmp/crai/{pathlib.Path(cram).stem}.cram.crai".replace(" ","")
+            f"{config['output']['directory']}/{config['individual']}/tmp/crai/{pathlib.Path(cram).stem}.cram.crai".replace(" ","")
             for cram in sample_crams[wildcards.sample]
         ],
         ref = config['genome_reference']['grch37'],
         ref_index = rules.create_reference_index.output.index,
         ref_dict = rules.create_reference_index.output.dictionary,
-        interval = config["output"]["directory"] + "/" + config["individual"] + "/tmp/genomic_intervals/{scatter}-scattered.interval_list"
+        interval = lambda wildcards: rules.create_intervals.output.intervals[int(wildcards.scatter)]
     output:
         gVCF = temp(config["output"]["directory"] + "/" + config["individual"] + "/gVCFs/{sample}.{scatter}.g.vcf.gz"),
         index = temp(config["output"]["directory"] + "/" + config["individual"] + "/gVCFs/{sample}.{scatter}.g.vcf.gz.tbi")
@@ -215,7 +214,7 @@ rule genomicDBimport:
         indices = expand(config["output"]["directory"] + "/" + config["individual"] + "/gVCFs/{sample}.{{scatter}}.g.vcf.gz.tbi",
                         sample = sample_crams.keys()),
         namemap = rules.create_namemap.output.namemap,
-        interval = config["output"]["directory"] + "/" + config["individual"] + "/tmp/genomic_intervals/{scatter}-scattered.interval_list"
+        interval = lambda wildcards: rules.create_intervals.output.intervals[int(wildcards.scatter)]
     output:
         db = temp(directory(config["output"]["directory"] + "/" + config['individual'] + "/tmp/{scatter}_GenDB"))
     params:
@@ -357,4 +356,3 @@ rule split_multiallelic:
         bcftools norm -m -any --threads {threads} -O z -o {output.vcf} {input.vcf}
         bcftools index --tbi --threads {threads} {output.vcf}
         """
-

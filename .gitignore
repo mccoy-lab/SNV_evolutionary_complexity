@@ -4,5 +4,6 @@ resources/
 logs/
 output/
 output
+backup/
 .snakemake/
 .vscode/
