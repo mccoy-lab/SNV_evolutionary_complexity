@@ -66,18 +66,17 @@ sample_crams = get_sample_crams(sample_manifest = config["sample_manifest"],
                                 individual = individual)
 
 # Test output for sample mapping
-print("Sample CRAMs:") # Print the sample names and their associated CRAM files
-for i in sample_crams.keys():
-    print(i,": ", sample_crams[i]) # Print the sample names and their associated CRAM files
-print("Total samples:", len(sample_crams)) # Print the total number of samples
+# print("Sample CRAMs:") # Print the sample names and their associated CRAM files
+# for i in sample_crams.keys():
+#     print(i,": ", sample_crams[i]) # Print the sample names and their associated CRAM files
+# print("Total samples:", len(sample_crams)) # Print the total number of samples
 
 #--- RULES ---#
 localrules:
     create_intervals,
     create_reference_index,
-    create_namemap,
-    checkpoint_intervals
-
+    create_namemap
+    
 rule index_crams:
     input:
         cram = lambda wildcards: f"{config['input_directory']}/{wildcards.input_file}".replace(" ","")
@@ -108,7 +107,7 @@ rule create_reference_index:
             -R {input.ref} -O {output.dictionary}
         """
 
-rule create_intervals:
+checkpoint create_intervals:
     input:
         ref = config['genome_reference']['grch37'],
         ref_dict = rules.create_reference_index.output.dictionary
@@ -283,8 +282,8 @@ rule liftover_vcfs:
         grch38 = config['genome_reference']['grch38']
     output:
         reject = config["output"]["directory"] + "/" + config["individual"] + "/liftover/failed/{scatter}.reject.vcf.gz",
-        lifted = config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/{scatter}.grch38.vcf.gz",
-        lifted_idx = config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/{scatter}.grch38.vcf.gz.tbi"
+        lifted = protected(config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/{scatter}.grch38.vcf.gz"),
+        lifted_idx = protected(config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/{scatter}.grch38.vcf.gz.tbi")
     conda:
         "../envs/liftover.yaml"
     threads:
