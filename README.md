@@ -11,7 +11,7 @@ Each run will process a full cohort of clones derived from a single donor. This 
 
 ## Data acquisition
 1. [DeBoy et al. 2023. *Familial clonal hematopoiesis in a long telomere syndrome*](https://www.nejm.org/doi/10.1056/NEJMoa2300503) - **Blood**, 3 donors, 150 clones
-2. Schratz et al. *in prep* - **Blood**, 5 donors, ~ 300 clones
+2. Schratz et al. *in prep* - **Blood**, 5 donors, ~300 clones
 3. [Mitchell et al. 2022. *Clonal hynamics of haematopoiesis across the human lifespan*](https://www.nature.com/articles/s41586-022-04786-y) - **Blood**, 10 donors, 3579 clones
 4. ...
 
@@ -23,6 +23,6 @@ Each run will process a full cohort of clones derived from a single donor. This 
 3. **Phylogenetic inference:** This `smk` will be taken from the *Schratz et al. (in prep)* manuscript
 4. **Stochastic character mapping:** Once the prior components are completed, this repository will be merged with [https://github.com/mtassia/somatic_mutation_scm](https://github.com/mtassia/somatic_mutation_scm)
 
-### Pipeline rulegraph
+## Pipeline rulegraph
 
 ![Pipeline Rule Graph](docs/rulegraph.jpg)

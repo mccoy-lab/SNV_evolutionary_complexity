@@ -75,8 +75,8 @@ sample_crams = get_sample_crams(sample_manifest = config["sample_manifest"],
 localrules:
     create_intervals,
     create_reference_index,
-    create_namemap
-    
+    # create_namemap
+
 rule index_crams:
     input:
         cram = lambda wildcards: f"{config['input_directory']}/{wildcards.input_file}".replace(" ","")
@@ -183,28 +183,6 @@ rule haplotypecaller:
             $crai_inputs
         """
 
-rule create_namemap:
-    input:
-        gvcfs = expand(config["output"]["directory"] + "/" + config["individual"] + "/gVCFs/{sample}.{{scatter}}.g.vcf.gz",
-                        sample = sample_crams.keys()),
-        indices = expand(config["output"]["directory"] + "/" + config["individual"] + "/gVCFs/{sample}.{{scatter}}.g.vcf.gz.tbi",
-                        sample = sample_crams.keys())
-    output:
-        namemap = temp(config["output"]["directory"] + "/" + config['individual'] + "/tmp/{scatter}_GenDB.namemap.txt")
-    conda:
-        "../envs/variant_calling.yaml"
-    shell:
-        """
-        #* Create empty namemap for appending
-        touch {output.namemap}
-
-        #* Create namemap for GenomicsDBImport
-        for file in {input.gvcfs}; do
-            name=$(bcftools query --list-samples $file | xargs)
-            printf "$name\t$file\n" >> {output.namemap}
-        done
-        """
-
 rule genomicDBimport:
 # Make genomeDB across sample gVCFs
     input:
@@ -212,10 +190,10 @@ rule genomicDBimport:
                         sample = sample_crams.keys()),
         indices = expand(config["output"]["directory"] + "/" + config["individual"] + "/gVCFs/{sample}.{{scatter}}.g.vcf.gz.tbi",
                         sample = sample_crams.keys()),
-        namemap = rules.create_namemap.output.namemap,
         interval = lambda wildcards: rules.create_intervals.output.intervals[int(wildcards.scatter)]
     output:
-        db = temp(directory(config["output"]["directory"] + "/" + config['individual'] + "/tmp/{scatter}_GenDB"))
+        db = temp(directory(config["output"]["directory"] + "/" + config['individual'] + "/tmp/{scatter}_GenDB")),
+        namemap = temp(config["output"]["directory"] + "/" + config['individual'] + "/tmp/{scatter}_GenDB.namemap.txt")
     params:
         batch_size = config["run_params"]["genomic_db_batch_size"],
         tmp_dir = config["output"]["directory"] + "/" + config["individual"] + "/tmp/genDB_tmp_{scatter}"
@@ -228,13 +206,22 @@ rule genomicDBimport:
         time = "72:00:00"
     shell:
         """
-        #* Make tmp directory
+        # Make tmp directory
         mkdir {params.tmp_dir}
 
-        #* Import gVCFs into GenomicsDB using namemap
+        # Create empty namemap for appending
+        touch {output.namemap}
+
+        # Create namemap for GenomicsDBImport
+        for file in {input.gvcfs}; do
+            name=$(bcftools query --list-samples $file | xargs)
+            printf "$name\t$file\n" >> {output.namemap}
+        done
+
+        # Import gVCFs into GenomicsDB using namemap
         gatk GenomicsDBImport \
             --java-options "-Xmx{resources.mem_mb}m" \
-            --sample-name-map {input.namemap} \
+            --sample-name-map {output.namemap} \
             --genomicsdb-workspace-path {output.db} \
             --intervals {input.interval} \
             --batch-size {params.batch_size} \
@@ -242,7 +229,7 @@ rule genomicDBimport:
             --verbosity DEBUG \
             --reader-threads {threads}
 
-        #* If tmp directory exists, remove it
+        # If tmp directory exists, remove it
         if [ -d {params.tmp_dir} ]; then
             rm -rf {params.tmp_dir}
         fi
