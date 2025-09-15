@@ -94,6 +94,7 @@ individual = config["individual"] # individual to process
 # Read the sample manifest to get the CRAM files for each sample
 sample_crams = get_sample_crams(sample_manifest = config["sample_manifest"],
                                 individual = individual)
+outbase = config["output"]["directory"] + "/" + config["individual"]
 
 #--- RULES ---#
 localrules:
@@ -105,5 +106,4 @@ rule all:
         #                                scatter = ["{0:0{width}d}".format(i, width=len(str(config['run_params']['scatter_count'])) + 1) 
         #                                           for i in range(config['run_params']['scatter_count'])]
         #                                ),
-        split_multiallelic = config["output"]["directory"] + "/" + config["individual"] + "/" + config["individual"] + ".grch38.split.vcf.gz"
-        
+        split_multiallelic = outbase + "/" + config["individual"] + ".grch38.split.vcf.gz"

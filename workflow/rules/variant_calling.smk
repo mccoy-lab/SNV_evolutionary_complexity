@@ -56,6 +56,26 @@ def get_sample_crams(sample_manifest, individual):
     crams_dict = individual_samples.groupby('RG_SM')['file_basename'].apply(list).to_dict()
     return crams_dict
 
+def get_scatters(wildcards):
+    """
+    Get output VCF file paths for all scattered intervals after liftover.
+
+    This function performs the following steps:
+    1. Resolves the output directory for intervals using the 'create_intervals' checkpoint and provided wildcards.
+    2. Identifies all scatter interval names by searching for matching files in the interval directory.
+    3. Constructs the output file paths for the 'liftover_vcfs' rule by expanding the pattern with the scatter names.
+    4. Returns a list of file paths for the lifted VCFs corresponding to each scatter interval.
+
+    Args:
+        wildcards: Snakemake wildcards object used to parameterize file paths.
+
+    Returns:
+        list: File paths for lifted VCFs for each scatter interval.
+    """
+    interval_dir = checkpoints.create_intervals.get(**wildcards).output[0]
+    return expand(outbase + "/liftover/passed/{scatter}.grch38.vcf.gz",
+                  scatter=glob_wildcards(os.path.join(interval_dir, "{scatter}-scattered.interval_list")).scatter)
+
 #--- STATIC VARIABLE DECLARATION ---#
 chroms = list(range(1,23)) # define autosome list
 individual = config["individual"] # individual to process
@@ -64,18 +84,12 @@ individual = config["individual"] # individual to process
 # Read the sample manifest to get the CRAM files for each sample
 sample_crams = get_sample_crams(sample_manifest = config["sample_manifest"],
                                 individual = individual)
-
-# Test output for sample mapping
-# print("Sample CRAMs:") # Print the sample names and their associated CRAM files
-# for i in sample_crams.keys():
-#     print(i,": ", sample_crams[i]) # Print the sample names and their associated CRAM files
-# print("Total samples:", len(sample_crams)) # Print the total number of samples
+outbase = config["output"]["directory"] + "/" + config["individual"]
 
 #--- RULES ---#
 localrules:
     create_intervals,
-    create_reference_index,
-    # create_namemap
+    create_reference_index
 
 rule index_crams:
     input:
@@ -108,17 +122,19 @@ rule create_reference_index:
         """
 
 checkpoint create_intervals:
+# create genomic intervals for scattering; --dont-mix-contigs means that the 
+# --scatter-count flag will specify the minimum number of intervals to create 
+# (where each interval does not cross contig boundaries). Thus checkpoint will
+# allow for dag to re-evaluate the number of scatters based on the actual 
+# number of interval files created.
     input:
         ref = config['genome_reference']['grch37'],
         ref_dict = rules.create_reference_index.output.dictionary
     output:
-        intervals = expand(config["output"]["directory"] + "/" + config["individual"] + "/tmp/genomic_intervals/{scatter}-scattered.interval_list",
-                                   scatter = ["{0:0{width}d}".format(i, width = len(str(config['run_params']['scatter_count'])) + 1) 
-                                              for i in range(config['run_params']['scatter_count'])])
+        intervals = directory(outbase + "/tmp/genomic_intervals/")
     params:
         scatter_count = config["run_params"]["scatter_count"],
-        chroms = " ".join(f"-L {c}" for c in chroms),
-        out_dir = config["output"]["directory"] + "/" + config["individual"] + "/tmp/genomic_intervals/"
+        chroms = " ".join(f"-L {c}" for c in chroms)
     log:
         stderr = "logs/create_intervals.log"
     conda:
@@ -129,27 +145,28 @@ checkpoint create_intervals:
             -R {input.ref} \
             --scatter-count {params.scatter_count} \
             {params.chroms} \
-            -O {params.out_dir} 2> {log.stderr}
+            --dont-mix-contigs \
+            -O {output.intervals} 2> {log.stderr}
         """
 
 rule haplotypecaller:
 # HaplotypeCaller per scatter per sample
     input:
         crams = lambda wildcards: [
-            f"{config['input_directory']}/{cram}".replace(" ","")
+            f"{config['input_directory']}/{cram}".replace(" ", "")
             for cram in sample_crams[wildcards.sample]
         ],
         crais = lambda wildcards: [
-            f"{config['output']['directory']}/{config['individual']}/tmp/crai/{pathlib.Path(cram).stem}.cram.crai".replace(" ","")
+            f"{config['output']['directory']}/{config['individual']}/tmp/crai/{pathlib.Path(cram).stem}.cram.crai".replace(" ", "")
             for cram in sample_crams[wildcards.sample]
         ],
-        ref = config['genome_reference']['grch37'],
-        ref_index = rules.create_reference_index.output.index,
-        ref_dict = rules.create_reference_index.output.dictionary,
-        interval = lambda wildcards: rules.create_intervals.output.intervals[int(wildcards.scatter)]
+        ref = config['genome_reference']['grch37'].replace(" ", ""),
+        ref_index = rules.create_reference_index.output.index.replace(" ", ""),
+        ref_dict = rules.create_reference_index.output.dictionary.replace(" ", ""),
+        interval = lambda wildcards: f"{rules.create_intervals.output.intervals}/{{wildcards.scatter}}-scattered.interval_list".replace(" ","")
     output:
-        gVCF = temp(config["output"]["directory"] + "/" + config["individual"] + "/gVCFs/{sample}.{scatter}.g.vcf.gz"),
-        index = temp(config["output"]["directory"] + "/" + config["individual"] + "/gVCFs/{sample}.{scatter}.g.vcf.gz.tbi")
+        gVCF = temp(outbase + "/gVCFs/{sample}.{scatter}.g.vcf.gz"),
+        index = temp(outbase + "/gVCFs/{sample}.{scatter}.g.vcf.gz.tbi")
     conda:
         "../envs/variant_calling.yaml"
     threads:
@@ -183,20 +200,20 @@ rule haplotypecaller:
             $crai_inputs
         """
 
-rule genomicDBimport:
+rule genomicsDBimport:
 # Make genomeDB across sample gVCFs
     input:
-        gvcfs = expand(config["output"]["directory"] + "/" + config["individual"] + "/gVCFs/{sample}.{{scatter}}.g.vcf.gz",
+        gvcfs = expand(outbase + "/gVCFs/{sample}.{{scatter}}.g.vcf.gz",
                         sample = sample_crams.keys()),
-        indices = expand(config["output"]["directory"] + "/" + config["individual"] + "/gVCFs/{sample}.{{scatter}}.g.vcf.gz.tbi",
+        indices = expand(outbase + "/gVCFs/{sample}.{{scatter}}.g.vcf.gz.tbi",
                         sample = sample_crams.keys()),
-        interval = lambda wildcards: rules.create_intervals.output.intervals[int(wildcards.scatter)]
+        interval = lambda wildcards: f"{rules.create_intervals.output.intervals}/{{wildcards.scatter}}-scattered.interval_list".replace(" ","")
     output:
         db = temp(directory(config["output"]["directory"] + "/" + config['individual'] + "/tmp/{scatter}_GenDB")),
-        namemap = temp(config["output"]["directory"] + "/" + config['individual'] + "/tmp/{scatter}_GenDB.namemap.txt")
+        namemap = temp(config["output"]["directory"] + "/" + config['individual'] + "/tmp/{scatter}_GenDB.namemap.txt"),
+        tmp_dir = temp(directory(outbase + "/tmp/genDB_tmp_{scatter}"))
     params:
-        batch_size = config["run_params"]["genomic_db_batch_size"],
-        tmp_dir = config["output"]["directory"] + "/" + config["individual"] + "/tmp/genDB_tmp_{scatter}"
+        batch_size = config["run_params"]["genomic_db_batch_size"]
     conda:
         "../envs/variant_calling.yaml"
     threads:
@@ -207,7 +224,7 @@ rule genomicDBimport:
     shell:
         """
         # Make tmp directory
-        mkdir {params.tmp_dir}
+        mkdir {output.tmp_dir}
 
         # Create empty namemap for appending
         touch {output.namemap}
@@ -220,29 +237,28 @@ rule genomicDBimport:
 
         # Import gVCFs into GenomicsDB using namemap
         gatk GenomicsDBImport \
-            --java-options "-Xmx{resources.mem_mb}m" \
+            --java-options "-Xmx{resources.mem_mb}m " \
             --sample-name-map {output.namemap} \
             --genomicsdb-workspace-path {output.db} \
             --intervals {input.interval} \
             --batch-size {params.batch_size} \
-            --tmp-dir {params.tmp_dir} \
+            --tmp-dir {output.tmp_dir} \
             --verbosity DEBUG \
-            --reader-threads {threads}
-
-        # If tmp directory exists, remove it
-        if [ -d {params.tmp_dir} ]; then
-            rm -rf {params.tmp_dir}
-        fi
+            --reader-threads {threads} \
+            --genomicsdb-shared-posixfs-optimizations true \
+            --bypass-feature-reader \
+            --consolidate true \
+            --max-num-intervals-to-import-in-parallel 2
         """
 
 rule genotype_gvcfs:
 # Using the genomicsDB, genotype samples
     input:
-        db = rules.genomicDBimport.output.db,
+        db = rules.genomicsDBimport.output.db,
         ref = config['genome_reference']['grch37']
     output:
-        vcf = temp(config["output"]["directory"] + "/" + config["individual"] + "/genotypes/{scatter}.vcf.gz"),
-        index = temp(config["output"]["directory"] + "/" + config["individual"] + "/genotypes/{scatter}.vcf.gz.tbi")
+        vcf = temp(outbase + "/genotypes/{scatter}.vcf.gz"),
+        index = temp(outbase + "/genotypes/{scatter}.vcf.gz.tbi")
     conda:
         "../envs/variant_calling.yaml"
     threads:
@@ -268,9 +284,9 @@ rule liftover_vcfs:
         grch37 = config['genome_reference']['grch37'],
         grch38 = config['genome_reference']['grch38']
     output:
-        reject = config["output"]["directory"] + "/" + config["individual"] + "/liftover/failed/{scatter}.reject.vcf.gz",
-        lifted = protected(config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/{scatter}.grch38.vcf.gz"),
-        lifted_idx = protected(config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/{scatter}.grch38.vcf.gz.tbi")
+        reject = outbase + "/liftover/failed/{scatter}.reject.vcf.gz",
+        lifted = protected(outbase + "/liftover/passed/{scatter}.grch38.vcf.gz"),
+        lifted_idx = protected(outbase + "/liftover/passed/{scatter}.grch38.vcf.gz.tbi")
     conda:
         "../envs/liftover.yaml"
     threads:
@@ -293,12 +309,10 @@ rule liftover_vcfs:
 
 rule concatonate_vcfs:
     input:
-        vcfs = expand(config["output"]["directory"] + "/" + config["individual"] + "/liftover/passed/{scatter}.grch38.vcf.gz",
-                                scatter = ["{0:0{width}d}".format(i, width=len(str(config['run_params']['scatter_count'])) + 1) 
-                                for i in range(config['run_params']['scatter_count'])])
+        vcfs = get_scatters
     output:
-        vcf = config["output"]["directory"] + "/" + config["individual"] + "/" + config["individual"] + ".grch38.vcf.gz",
-        input_list = temp(config["output"]["directory"] + "/" + config["individual"] + "/tmp/input.list")
+        vcf = outbase + "/" + config["individual"] + ".grch38.vcf.gz",
+        input_list = temp(outbase + "/tmp/input.list")
     conda:
         "../envs/variant_calling.yaml"
     threads:
@@ -328,8 +342,8 @@ rule split_multiallelic:
     input:
         vcf = rules.concatonate_vcfs.output.vcf
     output:
-        vcf = config["output"]["directory"] + "/" + config["individual"] + "/" + config["individual"] + ".grch38.split.vcf.gz",
-        index = config["output"]["directory"] + "/" + config["individual"] + "/" + config["individual"] + ".grch38.split.vcf.gz.tbi"
+        vcf = outbase + "/" + config["individual"] + ".grch38.split.vcf.gz",
+        index = outbase + "/" + config["individual"] + ".grch38.split.vcf.gz.tbi"
     conda:
         "../envs/variant_calling.yaml"
     threads:

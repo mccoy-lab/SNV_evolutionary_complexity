@@ -13,12 +13,12 @@ run_params:
   dist_threshold: 10
   vaf_lrt_pthreshold: 0.05
   genomic_db_batch_size: 50
-  scatter_count: 150
+  scatter_count: 100
   haplotypecaller:
     threads: 4
     mem_mb: 32000
   genomicDBimport:
-    threads: 8
+    threads: 16
     mem_mb: 64000
   genotype_gvcfs:
     threads: 4
