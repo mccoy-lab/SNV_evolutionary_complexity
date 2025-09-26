@@ -3,7 +3,7 @@ sandbox/
 resources/
 logs/
 output/
-output
+profile/
 backup/
 .snakemake/
 .vscode/
