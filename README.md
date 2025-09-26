@@ -13,12 +13,23 @@ Each run will process a full cohort of clones derived from a single donor. This 
 1. [DeBoy et al. 2023. *Familial clonal hematopoiesis in a long telomere syndrome*](https://www.nejm.org/doi/10.1056/NEJMoa2300503) - **Blood**, 3 donors, 150 clones
 2. Schratz et al. *in prep* - **Blood**, 5 donors, ~300 clones
 3. [Mitchell et al. 2022. *Clonal hynamics of haematopoiesis across the human lifespan*](https://www.nature.com/articles/s41586-022-04786-y) - **Blood**, 10 donors, 3579 clones
+   - There are some inconsistencies between the metadata distributed with the sequence libraries and those reflected in the paper. If any of the following are true, they're omitted from the study:
+     - Some samples are associated with >1 individual
+     - Some sample `crams` readgroup information disagrees with the metadata (e.g., individual they're assigned to)
+     - Some sample `crams` have different sample IDs that what is reported in the metadata
+   - The individual labels in the EGA metadata do not match the manuscript's labels and there are 1 fewer individuals in the EGA archive than in the paper
+     - The following samples are present in the EGA metadata, but not present (by label) in the manuscript:
+       - KSP (EGAS00001002762); sample size suggests this is both KX001 and KX002
+       - CBD (EGAS00001003091); sample size suggests this is SX001
+       - TG001_2 (EGAS00001003688); sample size suggests this is AX001
+   - Project does not include matched normals for any individual
 4. ...
 
 ## Progress
+Last updated: 09/16/2025
 
 **Pipeline components**
-1. **Data preprocessing:** `smk` is written, but did not appropriately batch on the `genomicDBimport` rule. After introducing `temp()` functions to remove intermediate output, the pipeline is prematurely deleting these outputs, thus introducting fatal errors for downstream opperations. Additionally, a simplified version of this `smk` needs to be written that can be used with input `bam` files that aren't stored in the *EGA* format (where each clone is split into $N$ `cram` files, where $N$ is the number of sequencing lanes or runs).
+1. **Data preprocessing:** A simplified version of this `smk` needs to be written that can be used with input `bam` files that aren't stored in the *EGA* format (where each clone is split into $N$ `cram` files, where $N$ is the number of sequencing lanes or runs). Otherwise, this step is *complete*.
 2. **Somatic variant filtering:** Because matched normals do not exist for *Mitchell et al. (2023)*, the validation and implementation of `pGermlinePoly` has been accelerated (Bayesian inference of germline polymorphism). Beyond that, the rest of the filtering steps will be copied from the methods used in *Schratz et al. (in prep)* (combination of `Sequoia` methods and our own bespoke algorithms).
 3. **Phylogenetic inference:** This `smk` will be taken from the *Schratz et al. (in prep)* manuscript
 4. **Stochastic character mapping:** Once the prior components are completed, this repository will be merged with [https://github.com/mtassia/somatic_mutation_scm](https://github.com/mtassia/somatic_mutation_scm)
