@@ -40,3 +40,11 @@ Last updated: 09/26/2025
 ## Pipeline rulegraph
 
 ![Pipeline Rule Graph](docs/rulegraph.jpg)
+
+## Downstream focuses
+- Enrichment of genomic features (e.g., CpG islands, histone binding motifs, distance from centromere) associated with ISM-violations
+- Concordance with `treemut`
+- Concordance with persistent DNA lesions
+- Biological/Technical covariates with ISM-violation frequency
+- Intersection of ISM-violations with "missing drivers" on expanded clades
+- Implications on mutation rate heterogeneity across the genome
