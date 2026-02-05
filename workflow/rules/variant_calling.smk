@@ -308,6 +308,7 @@ rule liftover_vcfs:
         """
 
 rule concatonate_vcfs:
+# Concatonate lifted VCFs across scatters into single VCF for downstream processing
     input:
         vcfs = get_scatters
     output:
