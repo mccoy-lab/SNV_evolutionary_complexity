@@ -4,7 +4,7 @@ resources/
 logs/
 output/
 output
-profile/
 backup/
 .snakemake/
 .vscode/
+example_data/*.fastq

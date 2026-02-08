@@ -9,11 +9,12 @@ AUTHORS:
 
 USAGE: 
     snakemake --configfile config/config.yaml --profile /path/to/profile_dir/ --use-conda -p # slurm
-    snakemake --configfile config/config.yaml --profile /path/to/profile_dir/ --use-conda --cores 16 -p # local
+    snakemake --configfile config/config.yaml --use-conda --cores 16 -p # local
 
 DESCRIPTION:
-    This pipeline is designed to reanalze CRAM data from the EGAD00001007851 dataset (will be co-opted for other Sanger group HSPC datasets).
-    Specifically, given a set of CRAM files, this pipeline will perform variant calling using GATK's germline genotyping pipeline.
+    This pipeline will call all variants from a population of clone-based sequence data. The expected input organization is
+    defined by the config['input_directory'] path which should specify a directory of all samples belonging to a single donor.
+    Each clone's sequencing library should be captured by a single bam file (e.g., clone1.bam).
 """
 
 #--- LIBRARY IMPORTS ---#
@@ -26,36 +27,6 @@ shell.executable("/bin/bash")
 shell.prefix("set -euo pipefail;")
 
 #--- FUNCTION VARIABLE DECLARATION ---#
-def get_sample_crams(sample_manifest, individual):
-    """
-    Function will subset sample_manifest (TSV) to only rows where RG_DS == individual.
-    For each sample_accession_id in the subset, any line with "True" in the fields "DS_MISMATCH",
-    "MULTIPLE_INDIVIDUALS", or "RG_SM_MISMATCH" will be removed. Finally, the function will create
-    a dictionary mapping each RG_SM to a list of associated CRAM file_basenames.
-    """
-    crams_dict = {}
-    # Read the sample manifest
-    df = pd.read_csv(sample_manifest, sep='\t')
-
-    # Filter manifest for the individual of interest
-    individual_samples = df[df['RG_DS'] == individual]
-
-    # Remove samples where DS_MISMATCH, MULTIPLE_INDIVIDUALS, or RG_SM_MISMATCH is True
-    # This assumes these columns are boolean or string with "True"/"False"
-    individual_samples = individual_samples[
-        (individual_samples['DS_MISMATCH'] != True) &
-        (individual_samples['MULTIPLE_INDIVIDUALS'] != True) &
-        (individual_samples['RG_SM_MISMATCH'] != True)
-    ]
-
-    # If no samples are found for the individual, return error
-    if individual_samples.empty:
-        raise ValueError(f"No samples found for individual '{individual}' in the sample manifest.")
-
-    # Create a dictionary mapping RG_SM to list of CRAM file_names
-    crams_dict = individual_samples.groupby('RG_SM')['file_basename'].apply(list).to_dict()
-    return crams_dict
-
 def get_scatters(wildcards):
     """
     Get output VCF file paths for all scattered intervals after liftover.
@@ -74,16 +45,13 @@ def get_scatters(wildcards):
     """
     interval_dir = checkpoints.create_intervals.get(**wildcards).output[0]
     return expand(outbase + "/liftover/passed/{scatter}.grch38.vcf.gz",
-                  scatter=glob_wildcards(os.path.join(interval_dir, "{scatter}-scattered.interval_list")).scatter)
+                  scatter = glob_wildcards(os.path.join(interval_dir, "{scatter}-scattered.interval_list")).scatter)
 
 #--- STATIC VARIABLE DECLARATION ---#
 chroms = list(range(1,23)) # define autosome list
 individual = config["individual"] # individual to process
 
 #--- DYNAMIC VARIABLE DECLARATION ---#
-# Read the sample manifest to get the CRAM files for each sample
-sample_crams = get_sample_crams(sample_manifest = config["sample_manifest"],
-                                individual = individual)
 outbase = config["output"]["directory"] + "/" + config["individual"]
 
 #--- RULES ---#
@@ -91,17 +59,17 @@ localrules:
     create_intervals,
     create_reference_index
 
-rule index_crams:
+rule index_bams:
     input:
-        cram = lambda wildcards: f"{config['input_directory']}/{wildcards.input_file}".replace(" ","")
+        bam = config["input_directory"]+"/{sample}.bam"
     output:
-        crai = temp(config["output"]["directory"] + "/" + config["individual"] + "/tmp/crai/{input_file}.crai")
+        bai = temp(config["output"]["directory"] + "/" + config["individual"] + "/tmp/bai/{sample}.bam.bai")
     shell:
         """
         samtools index \
             -@ {threads} \
-            --output {output.crai} \
-            {input.cram}
+            --output {output.bai} \
+            {input.bam}
         """
 
 rule create_reference_index:
@@ -124,7 +92,7 @@ rule create_reference_index:
 checkpoint create_intervals:
 # create genomic intervals for scattering; --dont-mix-contigs means that the 
 # --scatter-count flag will specify the minimum number of intervals to create 
-# (where each interval does not cross contig boundaries). Thus checkpoint will
+# (where each interval does not cross contig boundaries). Checkpoint will
 # allow for dag to re-evaluate the number of scatters based on the actual 
 # number of interval files created.
     input:
@@ -152,14 +120,8 @@ checkpoint create_intervals:
 rule haplotypecaller:
 # HaplotypeCaller per scatter per sample
     input:
-        crams = lambda wildcards: [
-            f"{config['input_directory']}/{cram}".replace(" ", "")
-            for cram in sample_crams[wildcards.sample]
-        ],
-        crais = lambda wildcards: [
-            f"{config['output']['directory']}/{config['individual']}/tmp/crai/{pathlib.Path(cram).stem}.cram.crai".replace(" ", "")
-            for cram in sample_crams[wildcards.sample]
-        ],
+        bam = config["input_directory"]+"/{sample}.bam",
+        bai = rules.index_bams.output.bai,
         ref = config['genome_reference']['grch37'].replace(" ", ""),
         ref_index = rules.create_reference_index.output.index.replace(" ", ""),
         ref_dict = rules.create_reference_index.output.dictionary.replace(" ", ""),
@@ -176,37 +138,28 @@ rule haplotypecaller:
         time = "24:00:00"
     shell:
         """
-        #* Create input string for merging CRAMs
-        for file in {input.crams}; do
-            cram_inputs+="--input $file "
-        done
-
-        #* Create input string for CRAI files
-        for file in {input.crais}; do
-            crai_inputs+="--read-index $file "
-        done
-
-        echo "processing $cram_inputs..."
-        echo "processing $crai_inputs..."
-
-        #* Run HaplotypeCaller
+        # Run HaplotypeCaller
         gatk HaplotypeCaller --java-options "-Xmx{resources.mem_mb}m" \
             --native-pair-hmm-threads {threads} \
             --emit-ref-confidence GVCF \
             --reference {input.ref} \
             --intervals {input.interval} \
             --output {output.gVCF} \
-            $cram_inputs \
-            $crai_inputs
+            --input {input.bam} \
+            --read-index {input.bai}
         """
+
+# Create a list of file patterns for aggregating in genomicDBimport
+SAMPLE_PATTERN = config["input_directory"]+"/{sample}.bam"
+SAMPLE_VALUES = glob_wildcards(SAMPLE_PATTERN).sample
 
 rule genomicsDBimport:
 # Make genomeDB across sample gVCFs
     input:
         gvcfs = expand(outbase + "/gVCFs/{sample}.{{scatter}}.g.vcf.gz",
-                        sample = sample_crams.keys()),
+                       sample = SAMPLE_VALUES),
         indices = expand(outbase + "/gVCFs/{sample}.{{scatter}}.g.vcf.gz.tbi",
-                        sample = sample_crams.keys()),
+                         sample = SAMPLE_VALUES),
         interval = lambda wildcards: f"{rules.create_intervals.output.intervals}/{{wildcards.scatter}}-scattered.interval_list".replace(" ","")
     output:
         db = temp(directory(config["output"]["directory"] + "/" + config['individual'] + "/tmp/{scatter}_GenDB")),

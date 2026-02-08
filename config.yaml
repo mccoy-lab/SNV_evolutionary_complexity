@@ -1,12 +1,11 @@
-input_directory: "/vast/rmccoy22/mtassia1/scm_analysis_datasets_05082025/EGAD00001007851/crams"
-individual: "EGAS00001003091"
-sample_manifest: "config/manifest.tsv"
+input_directory: "/scratch16/rmccoy22/mtassia1/complex_evolution_of_somatic_mutations/example_data"
+individual: "example_individual"
 genome_reference:
   grch37: "resources/hs37d5.fa"
   grch38: "resources/GRCh38.d1.vd1.fa"
   chain: "resources/hg19ToHg38.over.chain.gz"
 output:
-  directory: "/vast/rmccoy22/mtassia1/scm_analysis_datasets_05082025/EGAD00001007851/smk/output"
+  directory: "/vast/rmccoy22/mtassia1/scm_analysis_datasets_05082025/example_individual/smk/output/example_output"
 run_params:
   coverage_threshold: 2 
   sensitivity_threshold: 0.5

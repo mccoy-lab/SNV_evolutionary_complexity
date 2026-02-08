@@ -28,6 +28,12 @@ Each run will process a full cohort of clones derived from a single donor. This 
 4. [ ] [Williams et al. 2022. *Life histories of myeloproliferative neoplasms inferred from phylogenies*](https://www.nature.com/articles/s41586-021-04312-6) - **Blood**, 12 donors, 1088 clones
 5. [ ] [Mitchell et al. 2025. *The long-term effects of chemotherapy on normal blood cells*](https://www.nature.com/articles/s41588-025-02234-x) - **Blood**, 23 donors, ~1000 clones
 
+## Resource files
+This pipeline uses several public resources. A list of each required data set (and a link to its source) is below:
+- GRCh37 human genome assembly (`GRCh38.d1.vd1.fa` accessible via the [GATK resource bundle](https://gatk.broadinstitute.org/hc/en-us/articles/360035890811-Resource-bundle))
+- GRCh38 human genome assembly (`hs37d5.fa` accessible via the [GATK resource bundle](https://gatk.broadinstitute.org/hc/en-us/articles/360035890811-Resource-bundle))
+- hg19 $\rightarrow$ hg39 chain file (`h19ToHg38.over.chain.gz` accessible via [UCSC genome browser](https://hgdownload.soe.ucsc.edu/downloads.html))
+
 ## Progress
 Last updated: 09/26/2025
 
