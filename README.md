@@ -1,4 +1,4 @@
-# Detection of complex ancestries among somatic mutations in clone-based WGS data
+# Detection of complex ancestries among somatic mutations in clone-based WGS data.
 
 This repository contains the analysis pipelines for examining complex evolutionary histories of somatic variants within a population somatic lineages (WGS data).
 
