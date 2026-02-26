@@ -33,24 +33,8 @@ mkdir -p "${PATH_WD}/logs"
 
 cd "${PATH_PIPELINE}"
 
-# ---------------------------------------------------------------------------
-# Step 1: pre-create all conda environments on the login node.
-# Compute nodes have no internet access, so environments must exist before
-# any job is dispatched. This is a no-op if envs already exist.
-# ---------------------------------------------------------------------------
-echo "[$(date)] Creating conda environments on login node..."
-snakemake \
-    --snakefile workflow/Snakefile \
-    --configfile "${PATH_WD}/config_ebi_test.yaml" \
-    --profile profile_lsf/ \
-    --conda-create-envs-only
-
-echo "[$(date)] Conda environments ready. Submitting pipeline..."
-
-# ---------------------------------------------------------------------------
-# Step 2: submit the pipeline. Environments already exist on shared storage
-# so worker nodes will find them without needing internet access.
-# ---------------------------------------------------------------------------
+# Conda environments are pre-built on the login node via setup_envs.sh.
+# The shared conda-prefix is declared in profile_lsf/config.yaml.
 snakemake \
     --snakefile workflow/Snakefile \
     --configfile "${PATH_WD}/config_ebi_test.yaml" \
