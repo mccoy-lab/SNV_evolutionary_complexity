@@ -16,7 +16,6 @@ mamba activate smk7
 
 PATH_WD='/lustre/scratch126/cellgen/behjati/ac87/SCM/test'
 PATH_PIPELINE='/lustre/scratch126/cellgen/behjati/ac87/SCM/SNV_evolutionary_complexity'
-CONDA_PREFIX='/lustre/scratch126/cellgen/behjati/ac87/SCM/conda_envs'
 
 cd "${PATH_PIPELINE}"
 
@@ -26,7 +25,7 @@ snakemake \
     --snakefile workflow/Snakefile \
     --configfile "${PATH_WD}/config_ebi_test.yaml" \
     --use-conda \
-    --conda-prefix "${CONDA_PREFIX}" \
-    --conda-create-envs-only
+    --conda-create-envs-only \
+    --cores 1
 
 echo "[$(date)] Done. You can now submit the pipeline with: bsub < run_pipeline.sh"

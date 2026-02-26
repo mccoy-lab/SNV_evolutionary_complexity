@@ -87,4 +87,3 @@ rerun-incomplete: True
 printshellcmds: True
 scheduler: greedy
 use-conda: True
-conda-prefix: /lustre/scratch126/cellgen/behjati/ac87/SCM/conda_envs  # shared, pre-built envs; no internet needed on compute nodes
