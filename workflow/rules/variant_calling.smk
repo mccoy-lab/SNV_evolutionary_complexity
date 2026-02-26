@@ -81,6 +81,8 @@ rule create_reference_index:
         dictionary = config['genome_reference']['grch37'].replace(".fa", ".dict")
     conda:
         "../envs/variant_calling.yaml"
+    resources:
+        mem_mb = 4000
     shell:
         """
         samtools faidx {input.ref}
