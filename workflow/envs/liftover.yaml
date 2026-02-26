@@ -1,6 +1,8 @@
 name: liftover
 channels:
   - bioconda
+  - conda-forge
+  - nodefaults   # prevent conda from implicitly adding defaults (repo.anaconda.com)
 dependencies:
   - bcftools-liftover-plugin
 
