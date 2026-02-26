@@ -1,0 +1,89 @@
+# =============================================================================
+# Snakemake LSF Profile
+# =============================================================================
+# Usage:
+#   snakemake --configfile config.yaml --profile profile_lsf/ -p
+#
+# EBI queue guide:
+#   normal   – up to 12 h   (no per-user job limit)
+#   long     – up to 48 h   (no per-user job limit)
+#   week     – up to 7 days (no per-user job limit)
+#   basement – up to 30 days (max 300 jobs/user; avoid unless necessary)
+#
+# Memory (-M flag): specified in MB; rusage enforces the reservation.
+# Runtime (-W flag): HH:MM format required by LSF.
+# =============================================================================
+
+cluster:
+  mkdir -p logs/{rule} &&
+  bsub
+    -q {resources.queue}
+    -n {threads}
+    -M {resources.mem_mb}
+    -R "select[mem>{resources.mem_mb}] rusage[mem={resources.mem_mb}] span[hosts=1]"
+    -J smk-{rule}-{wildcards}
+    -o logs/{rule}/{rule}-{wildcards}-%J.out
+    -e logs/{rule}/{rule}-{wildcards}-%J.err
+    -W {resources.runtime}
+
+cluster-status: "bash workflow/scripts/lsf_status.sh {job_id}"
+
+# ---------------------------------------------------------------------------
+# Default resources (applied to any rule that does not set its own values)
+# ---------------------------------------------------------------------------
+default-resources:
+  - queue="normal"    # default queue; override per-rule in set-resources below
+  - mem_mb=4000
+  - runtime="1:00"   # HH:MM – LSF -W flag format (max 12 h on normal)
+
+# ---------------------------------------------------------------------------
+# Per-rule resource overrides
+# `queue` and `runtime` are LSF-specific and not defined in the rules.
+# `runtime` must be HH:MM (LSF -W format); rules use `time` in HH:MM:SS
+# (kept for SLURM compatibility) which is a different resource name.
+# mem_mb is intentionally omitted here: it is already set per-rule in
+# variant_calling.smk via config['run_params'][<rule>]['mem_mb'].
+# ---------------------------------------------------------------------------
+set-resources:
+  index_bams:
+    queue: "normal"
+    runtime: "2:00"
+
+  haplotypecaller:
+    queue: "long"        # 24 h per scatter; within long's 48 h limit
+    runtime: "24:00"
+
+  genomicsDBimport:
+    queue: "week"        # 72 h exceeds long's 48 h cap; week allows up to 7 days
+    runtime: "72:00"
+
+  genotype_gvcfs:
+    queue: "long"        # up to 48 h; at the limit of long
+    runtime: "48:00"
+
+  liftover_vcfs:
+    queue: "normal"      # < 4 h; normal is sufficient
+    runtime: "4:00"
+
+  concatonate_vcfs:
+    queue: "long"        # 24 h; within long's 48 h limit
+    runtime: "24:00"
+
+  split_multiallelic:
+    queue: "long"        # 24 h; within long's 48 h limit
+    runtime: "24:00"
+
+# ---------------------------------------------------------------------------
+# Snakemake scheduler settings
+# ---------------------------------------------------------------------------
+restart-times: 1
+max-jobs-per-second: 5
+max-status-checks-per-second: 1
+local-cores: 1
+latency-wait: 60
+jobs: 500
+keep-going: True
+rerun-incomplete: True
+printshellcmds: True
+scheduler: greedy
+use-conda: True
