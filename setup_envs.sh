@@ -27,6 +27,7 @@ echo "[$(date)] Building Snakemake conda environments ..."
 snakemake \
     --snakefile workflow/create_envs.smk \
     --use-conda \
+    --conda-prefix "${PATH_PIPELINE}/.snakemake/conda" \
     --conda-create-envs-only \
     --cores 1
 

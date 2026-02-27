@@ -64,6 +64,8 @@ rule index_bams:
         bam = config["input_directory"]+"/{sample}.bam"
     output:
         bai = temp(config["output"]["directory"] + "/" + config["individual"] + "/tmp/bai/{sample}.bam.bai")
+    conda:
+        "../envs/variant_calling.yaml"
     shell:
         """
         samtools index \
