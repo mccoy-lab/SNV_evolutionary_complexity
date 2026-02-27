@@ -70,8 +70,8 @@ rule index_bams:
         """
         samtools index \
             -@ {threads} \
-            --output {output.bai} \
-            {input.bam}
+            {input.bam} \
+            {output.bai}
         """
 
 rule create_reference_index:
