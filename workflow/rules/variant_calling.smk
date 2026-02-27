@@ -68,10 +68,7 @@ rule index_bams:
         "../envs/variant_calling.yaml"
     shell:
         """
-        samtools index \
-            -@ {threads} \
-            {input.bam} \
-            {output.bai}
+        samtools index -@ {threads} -b {input.bam} {output.bai}
         """
 
 rule create_reference_index:
