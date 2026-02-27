@@ -24,7 +24,7 @@ cluster:
     -J smk-{rule}-{wildcards}
     -o logs/{rule}/{rule}-{wildcards}-%J.out
     -e logs/{rule}/{rule}-{wildcards}-%J.err
-    -W {resources.runtime}
+    -W {resources.walltime}
 
 cluster-status: "bash workflow/scripts/lsf_status.sh {job_id}"
 
@@ -34,7 +34,7 @@ cluster-status: "bash workflow/scripts/lsf_status.sh {job_id}"
 default-resources:
   - queue="normal"    # default queue; override per-rule in set-resources below
   - mem_mb=4000
-  - runtime="1:00"   # HH:MM – LSF -W flag format (max 12 h on normal)
+  - walltime="1:00"  # HH:MM – LSF -W flag format (max 12 h on normal)
 
 # ---------------------------------------------------------------------------
 # Per-rule resource overrides
@@ -47,31 +47,31 @@ default-resources:
 set-resources:
   index_bams:
     queue: "normal"
-    runtime: "2:00"
+    walltime: "2:00"
 
   haplotypecaller:
     queue: "long"        # 24 h per scatter; within long's 48 h limit
-    runtime: "24:00"
+    walltime: "24:00"
 
   genomicsDBimport:
     queue: "week"        # 72 h exceeds long's 48 h cap; week allows up to 7 days
-    runtime: "72:00"
+    walltime: "72:00"
 
   genotype_gvcfs:
     queue: "long"        # up to 48 h; at the limit of long
-    runtime: "48:00"
+    walltime: "48:00"
 
   liftover_vcfs:
     queue: "normal"      # < 4 h; normal is sufficient
-    runtime: "4:00"
+    walltime: "4:00"
 
   concatonate_vcfs:
     queue: "long"        # 24 h; within long's 48 h limit
-    runtime: "24:00"
+    walltime: "24:00"
 
   split_multiallelic:
     queue: "long"        # 24 h; within long's 48 h limit
-    runtime: "24:00"
+    walltime: "24:00"
 
 # ---------------------------------------------------------------------------
 # Snakemake scheduler settings
