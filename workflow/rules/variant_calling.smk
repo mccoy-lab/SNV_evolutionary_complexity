@@ -68,6 +68,7 @@ rule index_bams:
         "../envs/variant_calling.yaml"
     shell:
         """
+        mkdir -p $(dirname {output.bai})
         samtools index -@ {threads} -b {input.bam} {output.bai}
         """
 
