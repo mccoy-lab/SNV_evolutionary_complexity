@@ -69,7 +69,6 @@ rule index_bams:
     threads:
         4
     resources:
-        mem_mb = 4000,
         walltime = 120
     shell:
         """

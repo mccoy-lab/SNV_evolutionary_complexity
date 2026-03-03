@@ -25,7 +25,6 @@ executor: lsf
 default-resources:
   - lsf_queue=normal
   - lsf_project=team274   # LSF group (-G); change per cluster
-  - mem_mb=4000
   - walltime=60            
 
 # ---------------------------------------------------------------------------
