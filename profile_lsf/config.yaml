@@ -26,11 +26,7 @@ default-resources:
   - lsf_queue=normal
   - lsf_project=team274   # LSF group (-G); change per cluster
   - mem_mb=4000
-  - walltime=60            # minutes; default 1 h on normal queue
-  # Sanger esub requires -M X and select[mem=X] to match rusage[mem=X].
-  # The plugin only generates rusage and span, so we add -M and select here.
-  # With SNAKEMAKE_LSF_MEMFMT=perjob, rusage[mem] == mem_mb (per job).
-  - lsf_extra="'-R select[mem=4000] -M 4000'"
+  - walltime=60            
 
 # ---------------------------------------------------------------------------
 # Per-rule resource overrides
@@ -42,37 +38,30 @@ set-resources:
   index_bams:
     lsf_queue: normal
     walltime: 120        # 2 h
-    lsf_extra: "'-R select[mem=4000] -M 4000'"
 
   haplotypecaller:
     lsf_queue: long      # up to 48 h
     walltime: 1440       # 24 h per scatter
-    lsf_extra: "'-R select[mem=32000] -M 32000'"
 
   genomicsDBimport:
     lsf_queue: week      # up to 7 days
     walltime: 4320       # 72 h
-    lsf_extra: "'-R select[mem=64000] -M 64000'"
 
   genotype_gvcfs:
     lsf_queue: long
     walltime: 2880       # 48 h
-    lsf_extra: "'-R select[mem=32000] -M 32000'"
 
   liftover_vcfs:
     lsf_queue: normal
     walltime: 240        # 4 h
-    lsf_extra: "'-R select[mem=32000] -M 32000'"
 
   concatonate_vcfs:
     lsf_queue: long
     walltime: 1440       # 24 h
-    lsf_extra: "'-R select[mem=64000] -M 64000'"
 
   split_multiallelic:
     lsf_queue: long
     walltime: 1440       # 24 h
-    lsf_extra: "'-R select[mem=64000] -M 64000'"
 
 # ---------------------------------------------------------------------------
 # Snakemake settings
