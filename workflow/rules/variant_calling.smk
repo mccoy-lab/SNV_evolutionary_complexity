@@ -143,7 +143,7 @@ rule haplotypecaller:
     resources:
         mem_mb = config['run_params']['haplotypecaller']['mem_mb'],
         walltime = 1440,  # 24 h in minutes
-        lsf_extra = f"-R select[mem>{int(config['run_params']['haplotypecaller']['mem_mb'])}] rusage[mem={int(config['run_params']['haplotypecaller']['mem_mb'])}] span[hosts=1]"
+        lsf_extra = f'-R "select[mem>{int(config['run_params']['haplotypecaller']['mem_mb'])}] rusage[mem={int(config['run_params']['haplotypecaller']['mem_mb'])}] span[hosts=1]"'
     shell:
         """
         # Run HaplotypeCaller
@@ -182,7 +182,7 @@ rule genomicsDBimport:
     resources:
         mem_mb = config['run_params']['genomicDBimport']['mem_mb'],
         walltime = 4320,  # 72 h in minutes
-        lsf_extra = f"-R select[mem>{int(config['run_params']['genomicDBimport']['mem_mb'])}] rusage[mem={int(config['run_params']['genomicDBimport']['mem_mb'])}] span[hosts=1]"
+        lsf_extra = f'-R "select[mem>{int(config["run_params"]["genomicDBimport"]["mem_mb"])}] rusage[mem={int(config["run_params"]["genomicDBimport"]["mem_mb"])}] span[hosts=1]"'
     shell:
         """
         # Make tmp directory
@@ -228,7 +228,7 @@ rule genotype_gvcfs:
     resources:
         mem_mb = config['run_params']['genotype_gvcfs']['mem_mb'],
         walltime = 2880,  # 48 h in minutes
-        lsf_extra = f"-R select[mem>{int(config['run_params']['genotype_gvcfs']['mem_mb'])}] rusage[mem={int(config['run_params']['genotype_gvcfs']['mem_mb'])}] span[hosts=1]"
+        lsf_extra = f'-R "select[mem>{int(config["run_params"]["genotype_gvcfs"]["mem_mb"])}] rusage[mem={int(config["run_params"]["genotype_gvcfs"]["mem_mb"])}] span[hosts=1]"'
     shell:
         """
         gatk GenotypeGVCFs \
@@ -256,8 +256,8 @@ rule liftover_vcfs:
         config['run_params']['liftover']['threads']
     resources:
         mem_mb = config['run_params']['liftover']['mem_mb'],
-        walltime = 240,   # 4 h in minutes
-        lsf_extra = f"-R select[mem>{int(config['run_params']['liftover']['mem_mb'])}] rusage[mem={int(config['run_params']['liftover']['mem_mb'])}] span[hosts=1]"
+        walltime = 240,   # 4 h     in minutes
+        lsf_extra = f'-R "select[mem>{int(config["run_params"]["liftover"]["mem_mb"])}] rusage[mem={int(config["run_params"]["liftover"]["mem_mb"])}] span[hosts=1]"'
     shell:
         """
         bcftools +liftover --no-version -Ou {input.vcf} -- \
@@ -285,7 +285,7 @@ rule concatonate_vcfs:
     resources:
         mem_mb = config['run_params']['concatonate_vcfs']['mem_mb'],
         walltime = 1440,  # 24 h in minutes
-        lsf_extra = f"-R select[mem>{int(config['run_params']['concatonate_vcfs']['mem_mb'])}] rusage[mem={int(config['run_params']['concatonate_vcfs']['mem_mb'])}] span[hosts=1]"
+        lsf_extra = f'-R "select[mem>{int(config["run_params"]["concatonate_vcfs"]["mem_mb"])}] rusage[mem={int(config["run_params"]["concatonate_vcfs"]["mem_mb"])}] span[hosts=1]"'
     shell:
         """
         #* Create input list for appending in loop below
@@ -317,7 +317,7 @@ rule split_multiallelic:
     resources:
         mem_mb = config['run_params']['concatonate_vcfs']['mem_mb'],
         walltime = 1440,  # 24 h in minutes
-        lsf_extra = f"-R select[mem>{int(config['run_params']['concatonate_vcfs']['mem_mb'])}] rusage[mem={int(config['run_params']['concatonate_vcfs']['mem_mb'])}] span[hosts=1]"
+        lsf_extra = f'-R "select[mem>{int(config["run_params"]["concatonate_vcfs"]["mem_mb"])}] rusage[mem={int(config["run_params"]["concatonate_vcfs"]["mem_mb"])}] span[hosts=1]"'
         
     shell:
         """
