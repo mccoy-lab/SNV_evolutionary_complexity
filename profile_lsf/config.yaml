@@ -32,7 +32,8 @@ default-resources:
 # Per-rule resource overrides
 # lsf_queue: overrides the default queue per rule
 # walltime:  integer minutes; plugin passes this to bsub -W
-# lsf_extra: must carry -M X and select[mem=X] matching mem_mb for Sanger esub
+# lsf_extra: set per-rule in the Snakefile as a lambda so select[mem=X]
+#            and -M X always match mem_mb (avoids YAML eval SyntaxError)
 # ---------------------------------------------------------------------------
 set-resources:
   index_bams:

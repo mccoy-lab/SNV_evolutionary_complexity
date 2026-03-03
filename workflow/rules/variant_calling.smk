@@ -66,6 +66,12 @@ rule index_bams:
         bai = temp(config["output"]["directory"] + "/" + config["individual"] + "/tmp/bai/{sample}.bam.bai")
     conda:
         "../envs/variant_calling.yaml"
+    threads:
+        4
+    resources:
+        mem_mb = 4000,
+        walltime = 120,
+        lsf_extra = lambda wildcards, resources: f"-R select[mem={resources.mem_mb}] -M {resources.mem_mb}"
     shell:
         """
         samtools index -@ {threads} -b {input.bam} {output.bai}
@@ -136,7 +142,8 @@ rule haplotypecaller:
         config['run_params']['haplotypecaller']['threads']
     resources:
         mem_mb = config['run_params']['haplotypecaller']['mem_mb'],
-        walltime = 1440   # 24 h in minutes
+        walltime = 1440,  # 24 h in minutes
+        lsf_extra = lambda wildcards, resources: f"-R select[mem={resources.mem_mb}] -M {resources.mem_mb}"
     shell:
         """
         # Run HaplotypeCaller
@@ -174,7 +181,8 @@ rule genomicsDBimport:
         config['run_params']['genomicDBimport']['threads']
     resources:
         mem_mb = config['run_params']['genomicDBimport']['mem_mb'],
-        walltime = 4320   # 72 h in minutes
+        walltime = 4320,  # 72 h in minutes
+        lsf_extra = lambda wildcards, resources: f"-R select[mem={resources.mem_mb}] -M {resources.mem_mb}"
     shell:
         """
         # Make tmp directory
@@ -219,7 +227,8 @@ rule genotype_gvcfs:
         config['run_params']['genotype_gvcfs']['threads']
     resources:
         mem_mb = config['run_params']['genotype_gvcfs']['mem_mb'],
-        walltime = 2880   # 48 h in minutes
+        walltime = 2880,  # 48 h in minutes
+        lsf_extra = lambda wildcards, resources: f"-R select[mem={resources.mem_mb}] -M {resources.mem_mb}"
     shell:
         """
         gatk GenotypeGVCFs \
@@ -247,7 +256,8 @@ rule liftover_vcfs:
         config['run_params']['liftover']['threads']
     resources:
         mem_mb = config['run_params']['liftover']['mem_mb'],
-        walltime = 240    # 4 h in minutes
+        walltime = 240,   # 4 h in minutes
+        lsf_extra = lambda wildcards, resources: f"-R select[mem={resources.mem_mb}] -M {resources.mem_mb}"
     shell:
         """
         bcftools +liftover --no-version -Ou {input.vcf} -- \
@@ -274,7 +284,8 @@ rule concatonate_vcfs:
         config['run_params']['concatonate_vcfs']['threads']
     resources:
         mem_mb = config['run_params']['concatonate_vcfs']['mem_mb'],
-        walltime = 1440   # 24 h in minutes
+        walltime = 1440,  # 24 h in minutes
+        lsf_extra = lambda wildcards, resources: f"-R select[mem={resources.mem_mb}] -M {resources.mem_mb}"
     shell:
         """
         #* Create input list for appending in loop below
@@ -305,7 +316,8 @@ rule split_multiallelic:
         config['run_params']['concatonate_vcfs']['threads']
     resources:
         mem_mb = config['run_params']['concatonate_vcfs']['mem_mb'],
-        walltime = 1440   # 24 h in minutes
+        walltime = 1440,  # 24 h in minutes
+        lsf_extra = lambda wildcards, resources: f"-R select[mem={resources.mem_mb}] -M {resources.mem_mb}"
     shell:
         """
         bcftools norm -m -any --threads {threads} -O z -o {output.vcf} {input.vcf}
