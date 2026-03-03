@@ -126,7 +126,7 @@ rule haplotypecaller:
         ref = config['genome_reference']['grch37'].replace(" ", ""),
         ref_index = rules.create_reference_index.output.index.replace(" ", ""),
         ref_dict = rules.create_reference_index.output.dictionary.replace(" ", ""),
-        interval = lambda wildcards: f"{rules.create_intervals.output.intervals}/{{wildcards.scatter}}-scattered.interval_list".replace(" ","")
+        interval = lambda wildcards: f"{rules.create_intervals.output.intervals}/{wildcards.scatter}-scattered.interval_list".replace(" ","")
     output:
         gVCF = temp(outbase + "/gVCFs/{sample}.{scatter}.g.vcf.gz"),
         index = temp(outbase + "/gVCFs/{sample}.{scatter}.g.vcf.gz.tbi")
@@ -161,7 +161,7 @@ rule genomicsDBimport:
                        sample = SAMPLE_VALUES),
         indices = expand(outbase + "/gVCFs/{sample}.{{scatter}}.g.vcf.gz.tbi",
                          sample = SAMPLE_VALUES),
-        interval = lambda wildcards: f"{rules.create_intervals.output.intervals}/{{wildcards.scatter}}-scattered.interval_list".replace(" ","")
+        interval = lambda wildcards: f"{rules.create_intervals.output.intervals}/{wildcards.scatter}-scattered.interval_list".replace(" ","")
     output:
         db = temp(directory(config["output"]["directory"] + "/" + config['individual'] + "/tmp/{scatter}_GenDB")),
         namemap = temp(config["output"]["directory"] + "/" + config['individual'] + "/tmp/{scatter}_GenDB.namemap.txt"),

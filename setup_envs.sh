@@ -12,7 +12,7 @@
 set -euo pipefail
 
 source ~/.bashrc
-mamba activate smk7
+mamba activate smk8
 
 PATH_PIPELINE='/lustre/scratch126/cellgen/behjati/ac87/SCM/SNV_evolutionary_complexity'
 
