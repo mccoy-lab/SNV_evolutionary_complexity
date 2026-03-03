@@ -7,4 +7,4 @@ output
 backup/
 .snakemake/
 .vscode/
-example_data/*.fastq
+example_data/*.bam
