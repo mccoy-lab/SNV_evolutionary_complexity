@@ -30,7 +30,7 @@ default-resources:
   # Sanger esub requires -M X and select[mem=X] to match rusage[mem=X].
   # The plugin only generates rusage and span, so we add -M and select here.
   # With SNAKEMAKE_LSF_MEMFMT=perjob, rusage[mem] == mem_mb (per job).
-  - lsf_extra="-M 4000 -R select[mem=4000]"
+  - lsf_extra="'-M 4000 -R select[mem=4000]'"
 
 # ---------------------------------------------------------------------------
 # Per-rule resource overrides
@@ -42,37 +42,37 @@ set-resources:
   index_bams:
     lsf_queue: normal
     walltime: 120        # 2 h
-    lsf_extra: "-M 4000 -R select[mem=4000]"
+    lsf_extra: "'-M 4000 -R select[mem=4000]'"
 
   haplotypecaller:
     lsf_queue: long      # up to 48 h
     walltime: 1440       # 24 h per scatter
-    lsf_extra: "-M 32000 -R select[mem=32000]"
+    lsf_extra: "'-M 32000 -R select[mem=32000]'"
 
   genomicsDBimport:
     lsf_queue: week      # up to 7 days
     walltime: 4320       # 72 h
-    lsf_extra: "-M 64000 -R select[mem=64000]"
+    lsf_extra: "'-M 64000 -R select[mem=64000]'"
 
   genotype_gvcfs:
     lsf_queue: long
     walltime: 2880       # 48 h
-    lsf_extra: "-M 32000 -R select[mem=32000]"
+    lsf_extra: "'-M 32000 -R select[mem=32000]'"
 
   liftover_vcfs:
     lsf_queue: normal
     walltime: 240        # 4 h
-    lsf_extra: "-M 32000 -R select[mem=32000]"
+    lsf_extra: "'-M 32000 -R select[mem=32000]'"
 
   concatonate_vcfs:
     lsf_queue: long
     walltime: 1440       # 24 h
-    lsf_extra: "-M 64000 -R select[mem=64000]"
+    lsf_extra: "'-M 64000 -R select[mem=64000]'"
 
   split_multiallelic:
     lsf_queue: long
     walltime: 1440       # 24 h
-    lsf_extra: "-M 64000 -R select[mem=64000]"
+    lsf_extra: "'-M 64000 -R select[mem=64000]'"
 
 # ---------------------------------------------------------------------------
 # Snakemake settings
