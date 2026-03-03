@@ -15,9 +15,10 @@
 # PATH_WD        – working directory containing the config file
 # PATH_PIPELINE  – repo clone (Snakefile, profile, scripts live here)
 #
-# Snakemake is run FROM PATH_PIPELINE so that the relative path in the
-# profile's cluster-status hook (workflow/scripts/lsf_status.sh) resolves
-# correctly. The configfile is passed as an absolute path.
+# Requires: snakemake>=8, snakemake-executor-plugin-lsf (see snakemake_env.yaml)
+# The executor plugin handles job submission and status polling automatically.
+# Pre-build conda environments on the login node with setup_envs.sh before
+# the first run.
 # =============================================================================
 
 set -euo pipefail
@@ -28,16 +29,12 @@ mamba activate smk7
 PATH_WD='/lustre/scratch126/cellgen/behjati/ac87/SCM/test'
 PATH_PIPELINE='/lustre/scratch126/cellgen/behjati/ac87/SCM/SNV_evolutionary_complexity'
 
-# Create log directory expected by the profile
 mkdir -p "${PATH_WD}/logs"
 
-cd "${PATH_PIPELINE}"
-
-# Conda environments are pre-built on the login node via setup_envs.sh.
-# The shared conda-prefix is declared in profile_lsf/config.yaml.
 snakemake \
-    --snakefile workflow/Snakefile \
+    --snakefile "${PATH_PIPELINE}/workflow/Snakefile" \
     --configfile "${PATH_WD}/config_ebi_test.yaml" \
-    --profile profile_lsf/ \
+    --profile "${PATH_PIPELINE}/profile_lsf/" \
+    --conda-prefix "${PATH_PIPELINE}/.snakemake/conda" \
     --printshellcmds \
-    "$@"   # pass any extra flags from the command line (e.g. -n for dry-run)
+    "$@"   # pass any extra flags (e.g. -n for dry-run)

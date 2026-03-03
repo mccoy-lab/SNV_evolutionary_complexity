@@ -4,77 +4,68 @@
 # Usage:
 #   snakemake --configfile config.yaml --profile profile_lsf/ -p
 #
+# Requires: snakemake>=8, snakemake-executor-plugin-lsf
+#
 # EBI queue guide:
 #   normal   – up to 12 h   (no per-user job limit)
 #   long     – up to 48 h   (no per-user job limit)
 #   week     – up to 7 days (no per-user job limit)
 #   basement – up to 30 days (max 300 jobs/user; avoid unless necessary)
 #
-# Memory (-M flag): specified in MB; rusage enforces the reservation.
-# Runtime (-W flag): HH:MM format required by LSF.
+# Memory (mem_mb): per-job MB; plugin converts to per-core for bsub rusage.
+#   Set SNAKEMAKE_LSF_MEMFMT=perjob if your cluster uses per-job memory.
+# Walltime: integer minutes passed to bsub -W.
 # =============================================================================
 
-cluster:
-  mkdir -p logs/{rule} &&
-  bsub
-    -q {resources.queue}
-    -n {threads}
-    -M {resources.mem_mb}
-    -R "select[mem>{resources.mem_mb}] rusage[mem={resources.mem_mb}] span[hosts=1]"
-    -J smk-{rule}-{wildcards}
-    -o logs/{rule}/{rule}-{wildcards}-%J.out
-    -e logs/{rule}/{rule}-{wildcards}-%J.err
-    -W {resources.walltime}
-
-cluster-status: "bash workflow/scripts/lsf_status.sh {job_id}"
+executor: lsf
 
 # ---------------------------------------------------------------------------
 # Default resources (applied to any rule that does not set its own values)
 # ---------------------------------------------------------------------------
 default-resources:
-  - queue="normal"    # default queue; override per-rule in set-resources below
+  - lsf_queue=normal
+  - lsf_project=team274   # LSF group (-G); change per cluster
   - mem_mb=4000
-  - walltime="1:00"  # HH:MM – LSF -W flag format (max 12 h on normal)
+  - walltime=60            # minutes; default 1 h on normal queue
 
 # ---------------------------------------------------------------------------
 # Per-rule resource overrides
-# `queue` and `runtime` are LSF-specific and not defined in the rules.
-# `runtime` must be HH:MM (LSF -W format); rules use `time` in HH:MM:SS
-# (kept for SLURM compatibility) which is a different resource name.
+# lsf_queue: overrides the default queue per rule
+# walltime:  integer minutes; plugin passes this to bsub -W
 # mem_mb is intentionally omitted here: it is already set per-rule in
 # variant_calling.smk via config['run_params'][<rule>]['mem_mb'].
 # ---------------------------------------------------------------------------
 set-resources:
   index_bams:
-    queue: "normal"
-    walltime: "2:00"
+    lsf_queue: normal
+    walltime: 120        # 2 h
 
   haplotypecaller:
-    queue: "long"        # 24 h per scatter; within long's 48 h limit
-    walltime: "24:00"
+    lsf_queue: long      # up to 48 h
+    walltime: 1440       # 24 h per scatter
 
   genomicsDBimport:
-    queue: "week"        # 72 h exceeds long's 48 h cap; week allows up to 7 days
-    walltime: "72:00"
+    lsf_queue: week      # up to 7 days
+    walltime: 4320       # 72 h
 
   genotype_gvcfs:
-    queue: "long"        # up to 48 h; at the limit of long
-    walltime: "48:00"
+    lsf_queue: long
+    walltime: 2880       # 48 h
 
   liftover_vcfs:
-    queue: "normal"      # < 4 h; normal is sufficient
-    walltime: "4:00"
+    lsf_queue: normal
+    walltime: 240        # 4 h
 
   concatonate_vcfs:
-    queue: "long"        # 24 h; within long's 48 h limit
-    walltime: "24:00"
+    lsf_queue: long
+    walltime: 1440       # 24 h
 
   split_multiallelic:
-    queue: "long"        # 24 h; within long's 48 h limit
-    walltime: "24:00"
+    lsf_queue: long
+    walltime: 1440       # 24 h
 
 # ---------------------------------------------------------------------------
-# Snakemake scheduler settings
+# Snakemake settings
 # ---------------------------------------------------------------------------
 restart-times: 1
 max-jobs-per-second: 5
@@ -85,5 +76,4 @@ jobs: 500
 keep-going: True
 rerun-incomplete: True
 printshellcmds: True
-scheduler: greedy
 use-conda: True

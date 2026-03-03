@@ -8,12 +8,13 @@ dependencies:
   - bcftools
   - samtools
   - pip
-  - snakemake<=7.32.0
+  - snakemake=8
   - bedops
   - pigz
   - polars
   - r-tidyverse
   - biopython
+  - snakemake-executor-plugin-lsf
   - pip:
     - tqdm
     - numpy
