@@ -1,0 +1,55 @@
+mkdir: cannot create directory ‘/logs’: Permission denied
+Using profile /lustre/scratch126/cellgen/behjati/ac87/SCM/SNV_evolutionary_complexity/profile_lsf/ for setting default command line arguments.
+host: node-14-18
+Building DAG of jobs...
+/lustre/scratch126/cellgen/behjati/ac87/miniforge3/envs/smk8/lib/python3.12/site-packages/conda/base/context.py:201: FutureWarning: Adding 'defaults' to channel list implicitly is deprecated and will be removed in 25.3. 
+
+To remove this warning, please choose a default channel explicitly with conda's regular configuration system, e.g. by adding 'defaults' to the list of channels:
+
+  conda config --add channels defaults
+
+For more information see https://docs.conda.io/projects/conda/en/stable/user-guide/configuration/use-condarc.html
+
+  deprecated.topic(
+Your conda installation is not configured to use strict channel priorities. This is however important for having robust and correct environments (for details, see https://conda-forge.org/docs/user/tipsandtricks.html). Please consider to configure strict priorities by executing 'conda config --set channel_priority strict'.
+Using shell: /bin/bash
+Provided remote nodes: 500
+Job stats:
+job                   count
+------------------  -------
+all                       1
+concatonate_vcfs          1
+genomicsDBimport        121
+genotype_gvcfs          121
+haplotypecaller         484
+index_bams                4
+liftover_vcfs           121
+split_multiallelic        1
+total                   854
+
+Select jobs to execute...
+Execute 4 jobs...
+
+[Tue Mar  3 11:25:59 2026]
+rule index_bams:
+    input: /lustre/scratch126/cellgen/behjati/ac87/SCM/test/test_data/HG004.bam
+    output: /lustre/scratch126/cellgen/behjati/ac87/SCM/test/test_results/test/tmp/bai/HG004.bam.bai
+    jobid: 16
+    reason: Missing output files: /lustre/scratch126/cellgen/behjati/ac87/SCM/test/test_results/test/tmp/bai/HG004.bam.bai
+    wildcards: sample=HG004
+    resources: mem_mb=4000, mem_mib=3815, disk_mb=75320, disk_mib=71831, tmpdir=<TBD>, lsf_queue=normal, lsf_project=team274, walltime=120
+
+
+        samtools index -@ 1 -b /lustre/scratch126/cellgen/behjati/ac87/SCM/test/test_data/HG004.bam /lustre/scratch126/cellgen/behjati/ac87/SCM/test/test_results/test/tmp/bai/HG004.bam.bai
+        
+WorkflowError:
+LSF job submission failed. The error message was 
+Sorry, the amount of memory selected should match the amount
+of memory that your job should be reserving on the exec host
+Please see:
+https://ssg-confluence.internal.sanger.ac.uk/display/FARM/Submitting+large+memory+jobs
+for more details
+
+i.e. selected[mem] should = rusage[mem]
+Request aborted by esub. Job not submitted.
+

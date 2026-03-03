@@ -14,7 +14,11 @@ mamba activate smk8
 
 PATH_PIPELINE='/lustre/scratch126/cellgen/behjati/ac87/SCM/SNV_evolutionary_complexity'
 
-mkdir -p "${PATH_WD}/logs"
+# Sanger LSF requires select[mem] == rusage[mem] (per-job, not per-core)
+export SNAKEMAKE_LSF_MEMFMT=perjob
+
+cd "${PATH_PIPELINE}"
+mkdir -p logs
 
 snakemake \
     --snakefile "${PATH_PIPELINE}/workflow/Snakefile" \
