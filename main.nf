@@ -1,4 +1,4 @@
-// nf-sanger
+// nf-sanger: works on cluster with -stub.
 nextflow.enable.dsl = 2
 
 // Include subworkflows
