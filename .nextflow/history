@@ -1,5 +1,0 @@
-2026-03-04 13:37:44	2.1s	admiring_northcutt	ERR	65fd6e5ac5591f254565bb1923af3295	6c7ccfae-c286-4aaa-93ca-3039d1aac295	nextflow run main.nf -c nextflow.config -profile conda,local,test -params-file params/params_test.json -stub
-2026-03-04 13:38:47	2.1s	backstabbing_jennings	ERR	65fd6e5ac5591f254565bb1923af3295	f9e20fd9-7601-44ce-ad92-e9b9cb6cdcf1	nextflow run main.nf -c nextflow.config -profile conda,local,test -params-file params/params_test.json -stub
-2026-03-04 13:40:12	2.2s	mad_mendel	ERR	65fd6e5ac5591f254565bb1923af3295	80d5672e-8172-40d1-9f61-0204c96d7c5d	nextflow run main.nf -profile conda,local,test -params-file params/params_test.json -stub
-2026-03-04 13:40:32	3s	clever_majorana	OK	65fd6e5ac5591f254565bb1923af3295	5a8572b7-ef6d-4182-a049-9846a258f679	nextflow run main.nf -c config/test.config -profile conda,local -params-file params/params_test.json -stub
-2026-03-04 13:41:38	2.4s	pensive_plateau	OK	65fd6e5ac5591f254565bb1923af3295	83b5efc5-a81a-455a-8c07-0edb01bb9421	nextflow run main.nf -c config/test.config -profile conda,local -params-file params/params_test.json -stub
