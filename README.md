@@ -76,10 +76,6 @@ Last updated: 03/04/2026
 3. [x] **Phylogenetic inference:** This `Snakefile` will be taken from the *Schratz et al. (in prep)* manuscript
 4. [ ] **Stochastic character mapping:** Once the prior components are completed, this repository will be merged with [https://github.com/mtassia/somatic_mutation_scm](https://github.com/mtassia/somatic_mutation_scm) and the method will be extended to accommodate multiallelic sites.
 
-## Pipeline rulegraph
-
-![Pipeline Rule Graph](docs/rulegraph.jpg)
-
 ## Downstream focuses
 - Enrichment of genomic features (e.g., CpG islands, histone binding motifs, distance from centromere) associated with ISM-violations
 - Concordance with `treemut`
