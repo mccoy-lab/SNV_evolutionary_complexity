@@ -115,6 +115,7 @@ subworkflows/
 - [ ] Fill in conda env paths in `base.config` once environments installed on cluster (`withLabel: 'gatk'` and `withLabel: 'liftover'`)
 - [ ] Replace `'TODO: bcftools+liftover container'` placeholder in docker/singularity profiles
 - [ ] Consider adding `span[hosts=1]` in LSF `clusterOptions` for multithreaded processes (`HAPLOTYPECALLER`, `GENOMICSDB_IMPORT`, `CONCATENATE_VCFS`, `SPLIT_MULTIALLELIC`)
+- [ ] Re-evaluate `array` directives if needed — removed because Sanger's `esub` rejects array submissions that lack `-o` (Nextflow drops it in array mode)
 - [ ] Run on Sanger cluster with `-profile conda,lsf`
 
 ---
