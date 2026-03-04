@@ -115,7 +115,8 @@ subworkflows/
 - [ ] Fill in conda env paths in `base.config` once environments installed on cluster (`withLabel: 'gatk'` and `withLabel: 'liftover'`)
 - [ ] Replace `'TODO: bcftools+liftover container'` placeholder in docker/singularity profiles
 - ✅ `span[hosts=1]` added globally to LSF `clusterOptions` — required on Sanger cluster for all multi-CPU jobs (esub rejects multi-CPU submissions without it)
-- [ ] Re-evaluate `array` directives if needed — removed because Sanger's `esub` rejects array submissions that lack `-o` (Nextflow drops it in array mode)
+- ✅ `array` directives removed — Sanger's `esub` rejects array submissions that lack `-o` (Nextflow drops it in array mode)
+- ✅ `perJobMemLimit = true` added to LSF executor — Sanger requires memlimit (`-M`) = reservation (`rusage[mem=X]`); Nextflow defaults to per-slot `-M` for multi-CPU jobs (e.g., `-M 1024` for 4 CPUs × 4 GB) while keeping rusage as total (4096 MB), causing mismatch; `perJobMemLimit = true` forces total memory for both
 - [ ] Run on Sanger cluster with `-profile conda,lsf`
 
 ---
