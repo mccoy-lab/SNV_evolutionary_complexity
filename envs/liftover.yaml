@@ -1,0 +1,7 @@
+name: liftover
+channels:
+  - conda-forge
+  - bioconda
+  - defaults
+dependencies:
+  - bcftools-liftover-plugin

@@ -8,3 +8,9 @@ backup/
 .snakemake/
 .vscode/
 example_data/*.bam
+
+# Nextflow
+.nextflow
+.nextflow.*
+work/
+trace.txt
