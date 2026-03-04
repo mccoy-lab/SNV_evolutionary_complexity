@@ -10,6 +10,7 @@ process CREATE_INTERVALS {
 
     input:
     path(ref)
+    path(fai)
     path(ref_dict)
 
     output:

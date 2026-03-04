@@ -23,6 +23,7 @@ workflow prep_resources {
         // Scatter autosomal genome into N intervals
         CREATE_INTERVALS(
             Channel.fromPath(params.grch37),
+            CREATE_REFERENCE_INDEX.out.fai,
             CREATE_REFERENCE_INDEX.out.dict
         )
 
