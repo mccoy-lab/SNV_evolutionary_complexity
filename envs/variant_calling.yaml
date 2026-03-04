@@ -2,7 +2,7 @@ name: cram_to_vcf
 channels:
   - conda-forge
   - bioconda
-  - defaults
+  - nodefaults
 dependencies:
   - samtools=1.11
   - gatk4=4.5.0.0
