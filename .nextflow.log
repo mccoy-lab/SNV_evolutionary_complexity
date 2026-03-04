@@ -1,0 +1,192 @@
+Mar-04 13:41:37.463 [main] DEBUG nextflow.cli.Launcher - $> nextflow run main.nf -c config/test.config -profile conda,local -params-file params/params_test.json -stub
+Mar-04 13:41:37.499 [main] DEBUG nextflow.cli.CmdRun - N E X T F L O W  ~  version 24.10.6
+Mar-04 13:41:37.509 [main] DEBUG nextflow.plugin.PluginsFacade - Setting up plugin manager > mode=prod; embedded=false; plugins-dir=/Users/cossa/.nextflow/plugins; core-plugins: nf-amazon@2.9.3,nf-azure@1.10.2,nf-cloudcache@0.4.2,nf-codecommit@0.2.2,nf-console@1.1.4,nf-google@1.15.4,nf-tower@1.9.3,nf-wave@1.7.5
+Mar-04 13:41:37.524 [main] INFO  o.pf4j.DefaultPluginStatusProvider - Enabled plugins: []
+Mar-04 13:41:37.524 [main] INFO  o.pf4j.DefaultPluginStatusProvider - Disabled plugins: []
+Mar-04 13:41:37.525 [main] INFO  org.pf4j.DefaultPluginManager - PF4J version 3.12.0 in 'deployment' mode
+Mar-04 13:41:37.530 [main] INFO  org.pf4j.AbstractPluginManager - No plugins
+Mar-04 13:41:37.539 [main] DEBUG nextflow.config.ConfigBuilder - Found config local: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/nextflow.config
+Mar-04 13:41:37.540 [main] DEBUG nextflow.config.ConfigBuilder - User config file: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/config/test.config
+Mar-04 13:41:37.541 [main] DEBUG nextflow.config.ConfigBuilder - Parsing config file: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/nextflow.config
+Mar-04 13:41:37.541 [main] DEBUG nextflow.config.ConfigBuilder - Parsing config file: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/config/test.config
+Mar-04 13:41:37.554 [main] DEBUG n.secret.LocalSecretsProvider - Secrets store: /Users/cossa/.nextflow/secrets/store.json
+Mar-04 13:41:37.555 [main] DEBUG nextflow.secret.SecretsLoader - Discovered secrets providers: [nextflow.secret.LocalSecretsProvider@df1cff6] - activable => nextflow.secret.LocalSecretsProvider@df1cff6
+Mar-04 13:41:37.563 [main] DEBUG nextflow.config.ConfigBuilder - Applying config profile: `conda,local`
+Mar-04 13:41:37.851 [main] DEBUG nextflow.config.ConfigBuilder - Applying config profile: `conda,local`
+Mar-04 13:41:37.867 [main] DEBUG nextflow.config.ConfigBuilder - Available config profiles: [test, conda, singularity, local, lsf, docker]
+Mar-04 13:41:37.878 [main] DEBUG nextflow.cli.CmdRun - Applied DSL=2 from script declaration
+Mar-04 13:41:37.884 [main] DEBUG nextflow.cli.CmdRun - Launching `main.nf` [pensive_plateau] DSL2 - revision: 65fd6e5ac5
+Mar-04 13:41:37.885 [main] DEBUG nextflow.plugin.PluginsFacade - Plugins default=[]
+Mar-04 13:41:37.885 [main] DEBUG nextflow.plugin.PluginsFacade - Plugins resolved requirement=[nf-tower@1.9.3]
+Mar-04 13:41:37.885 [main] DEBUG nextflow.plugin.PluginUpdater - Installing plugin nf-tower version: 1.9.3
+Mar-04 13:41:37.889 [main] INFO  org.pf4j.AbstractPluginManager - Plugin 'nf-tower@1.9.3' resolved
+Mar-04 13:41:37.889 [main] INFO  org.pf4j.AbstractPluginManager - Start plugin 'nf-tower@1.9.3'
+Mar-04 13:41:37.895 [main] DEBUG nextflow.plugin.BasePlugin - Plugin started nf-tower@1.9.3
+Mar-04 13:41:37.916 [main] DEBUG nextflow.Session - Session UUID: 83b5efc5-a81a-455a-8c07-0edb01bb9421
+Mar-04 13:41:37.917 [main] DEBUG nextflow.Session - Run name: pensive_plateau
+Mar-04 13:41:37.917 [main] DEBUG nextflow.Session - Executor pool size: 12
+Mar-04 13:41:37.920 [main] DEBUG nextflow.file.FilePorter - File porter settings maxRetries=3; maxTransfers=50; pollTimeout=null
+Mar-04 13:41:37.921 [main] DEBUG nextflow.util.ThreadPoolBuilder - Creating thread pool 'FileTransfer' minSize=10; maxSize=36; workQueue=LinkedBlockingQueue[-1]; allowCoreThreadTimeout=false
+Mar-04 13:41:37.923 [main] DEBUG nextflow.config.ConfigBuilder - Found config local: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/nextflow.config
+Mar-04 13:41:37.923 [main] DEBUG nextflow.config.ConfigBuilder - User config file: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/config/test.config
+Mar-04 13:41:37.924 [main] DEBUG nextflow.config.ConfigBuilder - Parsing config file: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/nextflow.config
+Mar-04 13:41:37.924 [main] DEBUG nextflow.config.ConfigBuilder - Parsing config file: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/config/test.config
+Mar-04 13:41:37.924 [main] DEBUG nextflow.config.ConfigBuilder - Applying config profile: `conda,local`
+Mar-04 13:41:37.985 [main] DEBUG nextflow.config.ConfigBuilder - Applying config profile: `conda,local`
+Mar-04 13:41:37.996 [main] DEBUG nextflow.config.ConfigBuilder - Available config profiles: [test, conda, singularity, local, lsf, docker]
+Mar-04 13:41:38.033 [main] DEBUG nextflow.cli.CmdRun - 
+  Version: 24.10.6 build 5937
+  Created: 23-04-2025 16:53 UTC (17:53 BST)
+  System: Mac OS X 26.3
+  Runtime: Groovy 4.0.23 on OpenJDK 64-Bit Server VM 22.0.1+8
+  Encoding: UTF-8 (UTF-8)
+  Process: 98411@FVH2G5V6WG [172.23.50.140]
+  CPUs: 12 - Mem: 24 GB (595.7 MB) - Swap: 2 GB (868.5 MB)
+Mar-04 13:41:38.039 [main] DEBUG nextflow.Session - Work-dir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work [Mac OS X]
+Mar-04 13:41:38.040 [main] DEBUG nextflow.Session - Script base path does not exist or is not a directory: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/bin
+Mar-04 13:41:38.044 [main] DEBUG nextflow.executor.ExecutorFactory - Extension executors providers=[]
+Mar-04 13:41:38.049 [main] DEBUG nextflow.Session - Observer factory: DefaultObserverFactory
+Mar-04 13:41:38.052 [main] DEBUG nextflow.Session - Observer factory: TowerFactory
+Mar-04 13:41:38.137 [main] DEBUG nextflow.cache.CacheFactory - Using Nextflow cache factory: nextflow.cache.DefaultCacheFactory
+Mar-04 13:41:38.142 [main] DEBUG nextflow.util.CustomThreadPool - Creating default thread pool > poolSize: 13; maxThreads: 1000
+Mar-04 13:41:38.165 [main] DEBUG nextflow.Session - Session start
+Mar-04 13:41:38.166 [main] DEBUG nextflow.trace.TraceFileObserver - Workflow started -- trace file: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/trace.txt
+Mar-04 13:41:38.168 [main] DEBUG io.seqera.tower.plugin.TowerClient - Creating Seqera Platform observer -- endpoint=https://api.cloud.seqera.io; requestInterval=1s; aliveInterval=1m; maxRetries=5; backOffBase=3; backOffDelay=250
+Mar-04 13:41:38.487 [main] DEBUG nextflow.script.ScriptRunner - > Launching execution
+Mar-04 13:41:38.779 [main] INFO  nextflow.script.BaseScript - 
+
+Mar-04 13:41:38.780 [main] INFO  nextflow.script.BaseScript - This is nf-sanger: somatic variant calling from clone-based WGS data.
+Mar-04 13:41:38.780 [main] INFO  nextflow.script.BaseScript - Usage: nextflow run main.nf -params-file <params.json> -profile <profile>
+Mar-04 13:41:38.780 [main] INFO  nextflow.script.BaseScript - 
+
+Mar-04 13:41:38.807 [main] DEBUG nextflow.script.ProcessConfig - Config settings `withName:CREATE_REFERENCE_INDEX` matches process prep_resources:CREATE_REFERENCE_INDEX
+Mar-04 13:41:38.810 [main] DEBUG nextflow.executor.ExecutorFactory - << taskConfig executor: local
+Mar-04 13:41:38.810 [main] DEBUG nextflow.executor.ExecutorFactory - >> processorType: 'local'
+Mar-04 13:41:38.813 [main] DEBUG nextflow.executor.Executor - [warm up] executor > local
+Mar-04 13:41:38.815 [main] DEBUG n.processor.LocalPollingMonitor - Creating local task monitor for executor 'local' > cpus=12; memory=24 GB; capacity=12; pollInterval=100ms; dumpInterval=5m
+Mar-04 13:41:38.816 [main] DEBUG n.processor.TaskPollingMonitor - >>> barrier register (monitor: local)
+Mar-04 13:41:38.837 [main] DEBUG nextflow.script.ProcessConfig - Config settings `withName:CREATE_INTERVALS` matches process prep_resources:CREATE_INTERVALS
+Mar-04 13:41:38.837 [main] DEBUG nextflow.executor.ExecutorFactory - << taskConfig executor: local
+Mar-04 13:41:38.837 [main] DEBUG nextflow.executor.ExecutorFactory - >> processorType: 'local'
+Mar-04 13:41:38.856 [main] DEBUG nextflow.script.ProcessConfig - Config settings `withName:INDEX_BAM` matches process variant_calling:INDEX_BAM
+Mar-04 13:41:38.857 [main] DEBUG nextflow.executor.ExecutorFactory - << taskConfig executor: local
+Mar-04 13:41:38.857 [main] DEBUG nextflow.executor.ExecutorFactory - >> processorType: 'local'
+Mar-04 13:41:38.861 [main] DEBUG nextflow.script.ProcessConfig - Config settings `withName:HAPLOTYPECALLER` matches process variant_calling:HAPLOTYPECALLER
+Mar-04 13:41:38.862 [main] DEBUG nextflow.executor.ExecutorFactory - << taskConfig executor: local
+Mar-04 13:41:38.862 [main] DEBUG nextflow.executor.ExecutorFactory - >> processorType: 'local'
+Mar-04 13:41:38.868 [main] DEBUG nextflow.script.ProcessConfig - Config settings `withName:GENOMICSDB_IMPORT` matches process variant_calling:GENOMICSDB_IMPORT
+Mar-04 13:41:38.869 [main] DEBUG nextflow.executor.ExecutorFactory - << taskConfig executor: local
+Mar-04 13:41:38.869 [main] DEBUG nextflow.executor.ExecutorFactory - >> processorType: 'local'
+Mar-04 13:41:38.872 [main] DEBUG nextflow.script.ProcessConfig - Config settings `withName:GENOTYPE_GVCFS` matches process variant_calling:GENOTYPE_GVCFS
+Mar-04 13:41:38.872 [main] DEBUG nextflow.executor.ExecutorFactory - << taskConfig executor: local
+Mar-04 13:41:38.872 [main] DEBUG nextflow.executor.ExecutorFactory - >> processorType: 'local'
+Mar-04 13:41:38.880 [main] DEBUG nextflow.script.ProcessConfig - Config settings `withName:LIFTOVER_VCFS` matches process liftover:LIFTOVER_VCFS
+Mar-04 13:41:38.881 [main] DEBUG nextflow.executor.ExecutorFactory - << taskConfig executor: local
+Mar-04 13:41:38.881 [main] DEBUG nextflow.executor.ExecutorFactory - >> processorType: 'local'
+Mar-04 13:41:38.886 [main] DEBUG nextflow.script.ProcessConfig - Config settings `withName:CONCATENATE_VCFS` matches process liftover:CONCATENATE_VCFS
+Mar-04 13:41:38.887 [main] DEBUG nextflow.executor.ExecutorFactory - << taskConfig executor: local
+Mar-04 13:41:38.887 [main] DEBUG nextflow.executor.ExecutorFactory - >> processorType: 'local'
+Mar-04 13:41:38.889 [main] DEBUG nextflow.script.ProcessConfig - Config settings `withName:SPLIT_MULTIALLELIC` matches process liftover:SPLIT_MULTIALLELIC
+Mar-04 13:41:38.889 [main] DEBUG nextflow.executor.ExecutorFactory - << taskConfig executor: local
+Mar-04 13:41:38.889 [main] DEBUG nextflow.executor.ExecutorFactory - >> processorType: 'local'
+Mar-04 13:41:38.890 [main] DEBUG nextflow.Session - Workflow process names [dsl2]: CONCATENATE_VCFS, liftover:CONCATENATE_VCFS, INDEX_BAM, GENOMICSDB_IMPORT, liftover:LIFTOVER_VCFS, LIFTOVER_VCFS, CREATE_REFERENCE_INDEX, variant_calling:INDEX_BAM, liftover:SPLIT_MULTIALLELIC, CREATE_INTERVALS, variant_calling:GENOTYPE_GVCFS, variant_calling:HAPLOTYPECALLER, prep_resources:CREATE_INTERVALS, variant_calling:GENOMICSDB_IMPORT, prep_resources:CREATE_REFERENCE_INDEX, GENOTYPE_GVCFS, HAPLOTYPECALLER, SPLIT_MULTIALLELIC
+Mar-04 13:41:39.005 [main] INFO  io.seqera.tower.plugin.TowerClient - Monitor the execution with Seqera Platform using this URL: https://cloud.seqera.io/user/andrea-cossa05/watch/UCnrLvp3lSkQm
+Mar-04 13:41:39.059 [main] DEBUG nextflow.Session - Igniting dataflow network (13)
+Mar-04 13:41:39.062 [main] DEBUG nextflow.processor.TaskProcessor - Starting process > prep_resources:CREATE_REFERENCE_INDEX
+Mar-04 13:41:39.062 [main] DEBUG nextflow.processor.TaskProcessor - Starting process > prep_resources:CREATE_INTERVALS
+Mar-04 13:41:39.062 [main] DEBUG nextflow.processor.TaskProcessor - Starting process > variant_calling:INDEX_BAM
+Mar-04 13:41:39.062 [main] DEBUG nextflow.processor.TaskProcessor - Starting process > variant_calling:HAPLOTYPECALLER
+Mar-04 13:41:39.062 [main] DEBUG nextflow.processor.TaskProcessor - Starting process > variant_calling:GENOMICSDB_IMPORT
+Mar-04 13:41:39.062 [main] DEBUG nextflow.processor.TaskProcessor - Starting process > variant_calling:GENOTYPE_GVCFS
+Mar-04 13:41:39.062 [main] DEBUG nextflow.processor.TaskProcessor - Starting process > liftover:LIFTOVER_VCFS
+Mar-04 13:41:39.062 [main] DEBUG nextflow.processor.TaskProcessor - Starting process > liftover:CONCATENATE_VCFS
+Mar-04 13:41:39.062 [main] DEBUG nextflow.processor.TaskProcessor - Starting process > liftover:SPLIT_MULTIALLELIC
+Mar-04 13:41:39.062 [PathVisitor-1] DEBUG nextflow.file.PathVisitor - files for syntax: glob; folder: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/example_data/test_data/; pattern: *.bam; options: [:]
+Mar-04 13:41:39.062 [main] DEBUG nextflow.script.ScriptRunner - Parsed script files:
+  Script_6e2cae35533f6ead: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/./subworkflows/liftover/./modules/liftover_vcfs.nf
+  Script_af8675c41d7e0068: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/./subworkflows/prep_resources/./modules/create_intervals.nf
+  Script_3cc3f8c426772417: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/./subworkflows/liftover/main.nf
+  Script_a8fb13a045c956ad: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/./subworkflows/variant_calling/./modules/genomicsdb_import.nf
+  Script_74be7e68fe3d498e: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/./subworkflows/variant_calling/main.nf
+  Script_5f434601af9b0254: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/./subworkflows/liftover/./modules/split_multiallelic.nf
+  Script_391e5f3f372cc220: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/./subworkflows/liftover/./modules/concatenate_vcfs.nf
+  Script_5100ac444900910c: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/main.nf
+  Script_1ca422979b10a030: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/./subworkflows/variant_calling/./modules/index_bam.nf
+  Script_d6452369c919aee5: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/./subworkflows/variant_calling/./modules/genotype_gvcfs.nf
+  Script_d4c47942ee3de948: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/./subworkflows/prep_resources/main.nf
+  Script_f2fe2ee0f0041d29: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/./subworkflows/prep_resources/./modules/create_reference_index.nf
+  Script_d6767fb81f4ccb64: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/./subworkflows/variant_calling/./modules/haplotypecaller.nf
+Mar-04 13:41:39.062 [main] DEBUG nextflow.script.ScriptRunner - > Awaiting termination 
+Mar-04 13:41:39.062 [main] DEBUG nextflow.Session - Session await
+Mar-04 13:41:39.120 [Task submitter] WARN  n.executor.BashWrapperBuilder - Task runtime metrics are not reported when using macOS without a container engine
+Mar-04 13:41:39.125 [Task submitter] DEBUG n.executor.local.LocalTaskHandler - Launch cmd line: /bin/bash -ue .command.run
+Mar-04 13:41:39.126 [Task submitter] INFO  nextflow.Session - [df/f3ebc4] Submitted process > variant_calling:INDEX_BAM (clone1)
+Mar-04 13:41:39.129 [Task submitter] DEBUG n.executor.local.LocalTaskHandler - Launch cmd line: /bin/bash -ue .command.run
+Mar-04 13:41:39.129 [Task submitter] INFO  nextflow.Session - [e2/01114c] Submitted process > variant_calling:INDEX_BAM (clone2)
+Mar-04 13:41:39.132 [Task submitter] DEBUG n.executor.local.LocalTaskHandler - Launch cmd line: /bin/bash -ue .command.run
+Mar-04 13:41:39.132 [Task submitter] INFO  nextflow.Session - [8d/c3da14] Submitted process > variant_calling:INDEX_BAM (clone3)
+Mar-04 13:41:39.198 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[id: 2; name: variant_calling:INDEX_BAM (clone1); status: COMPLETED; exit: 0; error: -; workDir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work/df/f3ebc47440b3a7a1e18631036805f9]
+Mar-04 13:41:39.198 [Task monitor] DEBUG nextflow.util.ThreadPoolBuilder - Creating thread pool 'TaskFinalizer' minSize=10; maxSize=36; workQueue=LinkedBlockingQueue[-1]; allowCoreThreadTimeout=false
+Mar-04 13:41:39.199 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[id: 4; name: variant_calling:INDEX_BAM (clone2); status: COMPLETED; exit: 0; error: -; workDir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work/e2/01114c7f14a629b696670d06481fd1]
+Mar-04 13:41:39.200 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[id: 3; name: variant_calling:INDEX_BAM (clone3); status: COMPLETED; exit: 0; error: -; workDir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work/8d/c3da144cc0173dab9d10b70d622fde]
+Mar-04 13:41:39.201 [Task submitter] DEBUG n.executor.local.LocalTaskHandler - Launch cmd line: /bin/bash -ue .command.run
+Mar-04 13:41:39.201 [Task submitter] INFO  nextflow.Session - [59/e8dde1] Submitted process > prep_resources:CREATE_REFERENCE_INDEX (1)
+Mar-04 13:41:39.257 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[id: 1; name: prep_resources:CREATE_REFERENCE_INDEX (1); status: COMPLETED; exit: 0; error: -; workDir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work/59/e8dde1678d0ec00ecdb63f4e8c5200]
+Mar-04 13:41:39.270 [Task submitter] DEBUG n.executor.local.LocalTaskHandler - Launch cmd line: /bin/bash -ue .command.run
+Mar-04 13:41:39.270 [Task submitter] INFO  nextflow.Session - [80/9114cd] Submitted process > prep_resources:CREATE_INTERVALS (1)
+Mar-04 13:41:39.350 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[id: 5; name: prep_resources:CREATE_INTERVALS (1); status: COMPLETED; exit: 0; error: -; workDir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work/80/9114cd3d9ee41b53cdb920effae8ee]
+Mar-04 13:41:39.365 [Task submitter] DEBUG n.executor.local.LocalTaskHandler - Launch cmd line: /bin/bash -ue .command.run
+Mar-04 13:41:39.365 [Task submitter] INFO  nextflow.Session - [f6/ed8378] Submitted process > variant_calling:HAPLOTYPECALLER (clone2: 0000)
+Mar-04 13:41:39.367 [Task submitter] DEBUG n.executor.local.LocalTaskHandler - Launch cmd line: /bin/bash -ue .command.run
+Mar-04 13:41:39.367 [Task submitter] INFO  nextflow.Session - [0d/2a722b] Submitted process > variant_calling:HAPLOTYPECALLER (clone1: 0000)
+Mar-04 13:41:39.369 [Task submitter] DEBUG n.executor.local.LocalTaskHandler - Launch cmd line: /bin/bash -ue .command.run
+Mar-04 13:41:39.369 [Task submitter] INFO  nextflow.Session - [31/c34242] Submitted process > variant_calling:HAPLOTYPECALLER (clone3: 0000)
+Mar-04 13:41:39.498 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[id: 6; name: variant_calling:HAPLOTYPECALLER (clone2: 0000); status: COMPLETED; exit: 0; error: -; workDir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work/f6/ed8378f61f630cb462ef66886ddc98]
+Mar-04 13:41:39.499 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[id: 8; name: variant_calling:HAPLOTYPECALLER (clone1: 0000); status: COMPLETED; exit: 0; error: -; workDir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work/0d/2a722b01262143cbf34455c2e50e91]
+Mar-04 13:41:39.502 [Task submitter] DEBUG n.executor.local.LocalTaskHandler - Launch cmd line: /bin/bash -ue .command.run
+Mar-04 13:41:39.502 [Task submitter] INFO  nextflow.Session - [55/c1ea3c] Submitted process > variant_calling:HAPLOTYPECALLER (clone1: 0001)
+Mar-04 13:41:39.504 [Task submitter] DEBUG n.executor.local.LocalTaskHandler - Launch cmd line: /bin/bash -ue .command.run
+Mar-04 13:41:39.505 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[id: 7; name: variant_calling:HAPLOTYPECALLER (clone3: 0000); status: COMPLETED; exit: 0; error: -; workDir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work/31/c3424209d776eeb69814bcee40ef1d]
+Mar-04 13:41:39.505 [Task submitter] INFO  nextflow.Session - [81/8124c3] Submitted process > variant_calling:HAPLOTYPECALLER (clone3: 0001)
+Mar-04 13:41:39.508 [Task submitter] DEBUG n.executor.local.LocalTaskHandler - Launch cmd line: /bin/bash -ue .command.run
+Mar-04 13:41:39.508 [Task submitter] INFO  nextflow.Session - [55/ed2d9b] Submitted process > variant_calling:HAPLOTYPECALLER (clone2: 0001)
+Mar-04 13:41:39.591 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[id: 11; name: variant_calling:HAPLOTYPECALLER (clone1: 0001); status: COMPLETED; exit: 0; error: -; workDir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work/55/c1ea3cfcb989bdcddebf6511613840]
+Mar-04 13:41:39.592 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[id: 10; name: variant_calling:HAPLOTYPECALLER (clone3: 0001); status: COMPLETED; exit: 0; error: -; workDir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work/81/8124c3fc14f936fa56758914ec14b9]
+Mar-04 13:41:39.597 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[id: 9; name: variant_calling:HAPLOTYPECALLER (clone2: 0001); status: COMPLETED; exit: 0; error: -; workDir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work/55/ed2d9b3bec0ea76f50585cf408247d]
+Mar-04 13:41:39.607 [Task submitter] DEBUG n.executor.local.LocalTaskHandler - Launch cmd line: /bin/bash -ue .command.run
+Mar-04 13:41:39.607 [Task submitter] INFO  nextflow.Session - [76/30a251] Submitted process > variant_calling:GENOMICSDB_IMPORT (0001)
+Mar-04 13:41:39.609 [Task submitter] DEBUG n.executor.local.LocalTaskHandler - Launch cmd line: /bin/bash -ue .command.run
+Mar-04 13:41:39.609 [Task submitter] INFO  nextflow.Session - [c8/ac963f] Submitted process > variant_calling:GENOMICSDB_IMPORT (0000)
+Mar-04 13:41:39.690 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[id: 13; name: variant_calling:GENOMICSDB_IMPORT (0001); status: COMPLETED; exit: 0; error: -; workDir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work/76/30a2513559a50c55ecf4fe7e7a0f31]
+Mar-04 13:41:39.690 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[id: 12; name: variant_calling:GENOMICSDB_IMPORT (0000); status: COMPLETED; exit: 0; error: -; workDir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work/c8/ac963fe6034d6cf52ee62215054e05]
+Mar-04 13:41:39.696 [Task submitter] DEBUG n.executor.local.LocalTaskHandler - Launch cmd line: /bin/bash -ue .command.run
+Mar-04 13:41:39.696 [Task submitter] INFO  nextflow.Session - [f5/977a89] Submitted process > variant_calling:GENOTYPE_GVCFS (0001)
+Mar-04 13:41:39.698 [Task submitter] DEBUG n.executor.local.LocalTaskHandler - Launch cmd line: /bin/bash -ue .command.run
+Mar-04 13:41:39.698 [Task submitter] INFO  nextflow.Session - [77/524802] Submitted process > variant_calling:GENOTYPE_GVCFS (0000)
+Mar-04 13:41:39.769 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[id: 14; name: variant_calling:GENOTYPE_GVCFS (0001); status: COMPLETED; exit: 0; error: -; workDir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work/f5/977a8963c4ffd5ec2bd160e9190215]
+Mar-04 13:41:39.770 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[id: 15; name: variant_calling:GENOTYPE_GVCFS (0000); status: COMPLETED; exit: 0; error: -; workDir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work/77/5248022e0f1b22766ac2f0c542a743]
+Mar-04 13:41:39.779 [Task submitter] DEBUG n.executor.local.LocalTaskHandler - Launch cmd line: /bin/bash -ue .command.run
+Mar-04 13:41:39.779 [Task submitter] INFO  nextflow.Session - [99/d0d5b8] Submitted process > liftover:LIFTOVER_VCFS (0001)
+Mar-04 13:41:39.780 [Task submitter] DEBUG n.executor.local.LocalTaskHandler - Launch cmd line: /bin/bash -ue .command.run
+Mar-04 13:41:39.781 [Task submitter] INFO  nextflow.Session - [73/985ef2] Submitted process > liftover:LIFTOVER_VCFS (0000)
+Mar-04 13:41:39.854 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[id: 16; name: liftover:LIFTOVER_VCFS (0001); status: COMPLETED; exit: 0; error: -; workDir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work/99/d0d5b8279c0cb862acc0e164f52fff]
+Mar-04 13:41:39.854 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[id: 17; name: liftover:LIFTOVER_VCFS (0000); status: COMPLETED; exit: 0; error: -; workDir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work/73/985ef25cb97d31d036abe138e3e1b9]
+Mar-04 13:41:39.860 [TaskFinalizer-6] DEBUG nextflow.util.ThreadPoolBuilder - Creating thread pool 'PublishDir' minSize=10; maxSize=36; workQueue=LinkedBlockingQueue[-1]; allowCoreThreadTimeout=false
+Mar-04 13:41:39.868 [Task submitter] DEBUG n.executor.local.LocalTaskHandler - Launch cmd line: /bin/bash -ue .command.run
+Mar-04 13:41:39.868 [Task submitter] INFO  nextflow.Session - [9e/10ed63] Submitted process > liftover:CONCATENATE_VCFS
+Mar-04 13:41:39.929 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[id: 18; name: liftover:CONCATENATE_VCFS; status: COMPLETED; exit: 0; error: -; workDir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work/9e/10ed63d55be3fcaedbc37ccca2de4b]
+Mar-04 13:41:39.936 [Task submitter] DEBUG n.executor.local.LocalTaskHandler - Launch cmd line: /bin/bash -ue .command.run
+Mar-04 13:41:39.937 [Task submitter] INFO  nextflow.Session - [32/e3582f] Submitted process > liftover:SPLIT_MULTIALLELIC
+Mar-04 13:41:39.983 [Task monitor] DEBUG n.processor.TaskPollingMonitor - Task completed > TaskHandler[id: 19; name: liftover:SPLIT_MULTIALLELIC; status: COMPLETED; exit: 0; error: -; workDir: /Users/cossa/Desktop/projects/SNV_evolutionary_complexity/work/32/e3582f920827ddc9fdd26f9294f515]
+Mar-04 13:41:39.984 [main] DEBUG nextflow.Session - Session await > all processes finished
+Mar-04 13:41:40.087 [Task monitor] DEBUG n.processor.TaskPollingMonitor - <<< barrier arrives (monitor: local) - terminating tasks monitor poll loop
+Mar-04 13:41:40.087 [main] DEBUG nextflow.Session - Session await > all barriers passed
+Mar-04 13:41:40.089 [main] DEBUG nextflow.util.ThreadPoolManager - Thread pool 'TaskFinalizer' shutdown completed (hard=false)
+Mar-04 13:41:40.089 [main] DEBUG nextflow.util.ThreadPoolManager - Thread pool 'PublishDir' shutdown completed (hard=false)
+Mar-04 13:41:40.091 [main] DEBUG n.trace.WorkflowStatsObserver - Workflow completed > WorkflowStats[succeededCount=19; failedCount=0; ignoredCount=0; cachedCount=0; pendingCount=0; submittedCount=0; runningCount=0; retriesCount=0; abortedCount=0; succeedDuration=989ms; failedDuration=0ms; cachedDuration=0ms;loadCpus=0; loadMemory=0; peakRunning=3; peakCpus=12; peakMemory=24 GB; ]
+Mar-04 13:41:40.091 [main] DEBUG nextflow.trace.TraceFileObserver - Workflow completed -- saving trace file
+Mar-04 13:41:40.417 [main] DEBUG nextflow.cache.CacheDB - Closing CacheDB done
+Mar-04 13:41:40.426 [main] INFO  org.pf4j.AbstractPluginManager - Stop plugin 'nf-tower@1.9.3'
+Mar-04 13:41:40.426 [main] DEBUG nextflow.plugin.BasePlugin - Plugin stopped nf-tower
+Mar-04 13:41:40.426 [main] DEBUG nextflow.util.ThreadPoolManager - Thread pool 'FileTransfer' shutdown completed (hard=false)
+Mar-04 13:41:40.426 [main] DEBUG nextflow.script.ScriptRunner - > Execution complete -- Goodbye

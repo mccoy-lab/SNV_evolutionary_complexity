@@ -1,0 +1,36 @@
+// CONCATENATE_VCFS module
+
+nextflow.enable.dsl = 2
+
+//
+
+process CONCATENATE_VCFS {
+
+    label 'gatk'
+
+    input:
+    path(all_files)   // lifted *.grch38.vcf.gz + *.grch38.vcf.gz.tbi (collected)
+
+    output:
+    path("${params.individual}.grch38.vcf.gz"), emit: merged_vcf
+
+    script:
+    """
+    # Build sorted input list of lifted VCFs
+    ls *.grch38.vcf.gz | sort > input.list
+
+    gatk MergeVcfs \\
+        --java-options "-Xmx${(task.memory.toGiga() * 0.85).intValue()}g" \\
+        -I input.list \\
+        -O ${params.individual}.grch38.vcf.gz
+    """
+
+    stub:
+    """
+    touch ${params.individual}.grch38.vcf.gz
+    """
+
+}
+
+
+//

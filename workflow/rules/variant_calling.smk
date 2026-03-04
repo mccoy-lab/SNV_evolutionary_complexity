@@ -150,7 +150,7 @@ rule haplotypecaller:
             --reference {input.ref} \
             --intervals {input.interval} \
             --output {output.gVCF} \
-            --input {input.bam} \
+            --input {input.bam} \ 
             --read-index {input.bai}
         """
 
