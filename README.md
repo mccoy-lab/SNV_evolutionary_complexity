@@ -6,14 +6,15 @@ This repository contains the analysis pipelines for examining complex evolutiona
 
 Each run will process a full cohort of clones derived from a single donor. This maximizes the actionable output without over-burdening computational resources.
 
-1. **Data preprocessing:** *Variant calling from clone-based WGS data* — implemented as `nf-sanger` (Nextflow DSL2, `nf-sanger` branch)
+1. **Data preprocessing:** *Variant calling from clone-based WGS data* 
 2. **Somatic variant filtering:** *Isolation of somatic variants from multi-sample VCF*
 3. **Phylogenetic inference:** *Reconstructing phylogenetic history using SNVs*
 4. **Stochastic character mapping:** *Infer evolutionary history of each somatic SNV*
 
-### nf-sanger: variant calling pipeline
+### Pre-processing pipeline
 
-`nf-sanger` is a Nextflow DSL2 pipeline for somatic variant calling from clone-based WGS data. It takes a directory of per-clone BAM files (one per clone) and a donor identifier, and produces a joint-genotyped, GRCh38-lifted, split-multiallelic VCF.
+Data preprocessing is performed with a Nextflow DSL2 pipeline for somatic variant calling from clone-based WGS data. This pipeline
+takes a directory of per-clone BAM files (one per clone) and a donor identifier, and produces a joint-genotyped, GRCh38-lifted, split-multiallelic VCF.
 
 **Subworkflows:**
 - `prep_resources` — index reference (samtools faidx + GATK CreateSequenceDictionary), scatter genome into intervals (GATK SplitIntervals)
