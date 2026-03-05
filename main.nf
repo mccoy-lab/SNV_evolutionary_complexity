@@ -4,7 +4,7 @@ nextflow.enable.dsl = 2
 // Include subworkflows
 include { prep_resources }  from "./subworkflows/prep_resources/main"
 include { variant_calling } from "./subworkflows/variant_calling/main"
-include { liftover }        from "./subworkflows/liftover/main"
+include { process_vcf }     from "./subworkflows/process_vcf/main"
 
 
 //
@@ -15,7 +15,7 @@ if (params.help) {
 
     println """\
     ==========================================================================
-    nf-sanger: Somatic variant calling from clone-based WGS data
+    nf-scWGS-pp: Somatic variant calling from clone-based WGS data
     ==========================================================================
 
     USAGE:
@@ -65,7 +65,7 @@ if (params.help) {
 
 // Version
 if (params.version) {
-    println "nf-sanger version: ${workflow.manifest.version}"
+    println "nf-scWGS-pp version: ${workflow.manifest.version}"
     exit(0)
 }
 
@@ -79,13 +79,13 @@ if (!params.output_folder && !params.help && !params.version) {
 
 
 //----------------------------------------------------------------------------//
-// nf-sanger main workflow
+// nf-scWGS-pp main workflow
 //----------------------------------------------------------------------------//
 
 workflow {
 
     println "\n"
-    println "This is nf-sanger: somatic variant calling from clone-based WGS data."
+    println "This is nf-scWGS-pp: somatic variant calling from clone-based WGS data."
     println "Usage: nextflow run main.nf -params-file <params.json> -profile <profile>"
     println "\n"
 
@@ -103,8 +103,8 @@ workflow {
         prep_resources.out.ref_ch
     )
 
-    // Liftover GRCh37 → GRCh38, merge scatters, split multiallelic
-    liftover(variant_calling.out.multisample_vcf)
+    // Merge scatters + split multiallelic (liftover GRCh37→GRCh38 only if needed)
+    process_vcf(variant_calling.out.multisample_vcf)
 
 }
 

@@ -12,7 +12,6 @@ process LIFTOVER_VCFS {
 
     input:
     tuple val(interval_name), path(vcf), path(vcf_tbi)
-    tuple path(grch37), path(grch38), path(chain)
 
     output:
     tuple val(interval_name),
@@ -23,9 +22,9 @@ process LIFTOVER_VCFS {
     script:
     """
     bcftools +liftover --no-version -Ou ${vcf} -- \\
-        -s ${grch37} \\
-        -f ${grch38} \\
-        -c ${chain} \\
+        -s ${params.grch37} \\
+        -f ${params.grch38} \\
+        -c ${params.chain} \\
         --reject ${interval_name}.reject.vcf.gz \\
         --reject-type z \\
         --write-src | \\

@@ -17,12 +17,27 @@ workflow prep_resources {
 
     main:
 
-        // Index GRCh37 reference (produces .fai and .dict)
-        CREATE_REFERENCE_INDEX(Channel.fromPath(params.grch37))
+        // Resolve calling reference from aligned_to
+        if (!params.aligned_to)
+            error "params.aligned_to must be set to either 'grch37' or 'grch38'"
 
-        // Scatter autosomal genome into N intervals
+        def calling_ref
+        if (params.aligned_to == 'grch37') {
+            if (!params.grch37) error "aligned_to='grch37' but params.grch37 is not set"
+            calling_ref = params.grch37
+        } else if (params.aligned_to == 'grch38') {
+            if (!params.grch38) error "aligned_to='grch38' but params.grch38 is not set"
+            calling_ref = params.grch38
+        } else {
+            error "params.aligned_to must be set to either 'grch37' or 'grch38', got: '${params.aligned_to}'"
+        }
+
+        // Index calling reference (produces .fai and .dict)
+        CREATE_REFERENCE_INDEX(Channel.fromPath(calling_ref))
+
+        // Scatter autosomal + sex chromosomes into N intervals
         CREATE_INTERVALS(
-            Channel.fromPath(params.grch37),
+            Channel.fromPath(calling_ref),
             CREATE_REFERENCE_INDEX.out.fai,
             CREATE_REFERENCE_INDEX.out.dict
         )
@@ -42,7 +57,7 @@ workflow prep_resources {
         // Assemble indexed reference as a reusable value channel
         ref_ch = CREATE_REFERENCE_INDEX.out.fai
             .combine(CREATE_REFERENCE_INDEX.out.dict)
-            .map { fai, dict -> tuple(file(params.grch37), fai, dict) }
+            .map { fai, dict -> tuple(file(calling_ref), fai, dict) }
             .first()
 
     emit:

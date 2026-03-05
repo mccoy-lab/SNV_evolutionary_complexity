@@ -9,15 +9,15 @@ process CONCATENATE_VCFS {
     label 'gatk'
 
     input:
-    path(all_files)   // lifted *.grch38.vcf.gz + *.grch38.vcf.gz.tbi (collected)
+    path(all_files)   // *.vcf.gz + *.vcf.gz.tbi (lifted or passthrough, collected)
 
     output:
     path("${params.individual}.grch38.vcf.gz"), emit: merged_vcf
 
     script:
     """
-    # Build sorted input list of lifted VCFs
-    ls *.grch38.vcf.gz | sort > input.list
+    # Build sorted input list (exclude .tbi files)
+    ls *.vcf.gz | grep -v '\\.tbi\$' | sort > input.list
 
     gatk MergeVcfs \\
         --java-options "-Xmx${(task.memory.toGiga() * 0.85).intValue()}g" \\

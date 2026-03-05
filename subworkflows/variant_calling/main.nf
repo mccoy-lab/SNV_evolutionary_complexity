@@ -3,6 +3,7 @@
 nextflow.enable.dsl = 2
 
 include { INDEX_BAM }         from "./modules/index_bam.nf"
+include { CHECK_RESOURCES }   from "./modules/check_resources.nf"
 include { HAPLOTYPECALLER }   from "./modules/haplotypecaller.nf"
 include { GENOMICSDB_IMPORT } from "./modules/genomicsdb_import.nf"
 include { GENOTYPE_GVCFS }    from "./modules/genotype_gvcfs.nf"
@@ -20,15 +21,24 @@ workflow variant_calling {
     take:
         input_bam_ch   // val(clone_name), path(bam)               — N elements
         interval_ch    // val(interval_name), path(interval_file)   — S elements
-        ref_ch         // value channel: [path(grch37), path(fai), path(dict)]
+        ref_ch         // value channel: [path(ref), path(fai), path(dict)]
 
     main:
 
         // Index input BAMs
         INDEX_BAM(input_bam_ch)
 
+        // Check BAM/reference compatibility: one job per clone — exits 1 if incompatible
+        CHECK_RESOURCES(
+            INDEX_BAM.out.indexed_bams.map { clone, bam, bai -> tuple(clone, bam) },
+            ref_ch.map { ref, fai, dict -> dict }
+        )
+
         // Cartesian product: every clone × every interval → bam_chunks
+        // Join validated_clone to gate HAPLOTYPECALLER on CHECK_RESOURCES passing
         bam_chunks = INDEX_BAM.out.indexed_bams
+            .join(CHECK_RESOURCES.out.validated_clone, by: 0)
+            .map { clone, bam, bai, _validated -> tuple(clone, bam, bai) }
             .combine(interval_ch)
             .map { clone, bam, bai, interval_name, interval ->
                 tuple(clone, interval_name, bam, bai, interval)

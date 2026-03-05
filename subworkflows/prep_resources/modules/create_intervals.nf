@@ -17,13 +17,21 @@ process CREATE_INTERVALS {
     path("genomic_intervals/"), emit: intervals_dir
 
     script:
-    def chrom_args = (1..22).collect { "-L ${it}" }.join(" ")
     """
+    # Detect chr prefix from reference dict
+    if grep -qP '\\tSN:chr1\\t' ${ref_dict}; then
+        prefix="chr"
+    else
+        prefix=""
+    fi
+
+    chrom_args=\$(for c in \$(seq 1 22) X Y; do printf -- "-L \${prefix}\${c} "; done)
+
     mkdir -p genomic_intervals/
     gatk SplitIntervals \\
         -R ${ref} \\
         --scatter-count ${params.scatter_count} \\
-        ${chrom_args} \\
+        \$chrom_args \\
         --dont-mix-contigs \\
         -O genomic_intervals/
     """
