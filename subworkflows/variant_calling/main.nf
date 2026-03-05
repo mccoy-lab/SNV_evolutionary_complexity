@@ -35,9 +35,10 @@ workflow variant_calling {
         )
 
         // Cartesian product: every clone × every interval → bam_chunks
-        // Join validated_clone to gate HAPLOTYPECALLER on CHECK_RESOURCES passing
+        // Soft-fail: drop clones whose BAM is incompatible with the reference
         bam_chunks = INDEX_BAM.out.indexed_bams
-            .join(CHECK_RESOURCES.out.validated_clone, by: 0)
+            .join(CHECK_RESOURCES.out.validation_status, by: 0)
+            .filter { clone, bam, bai, is_validated -> is_validated == 'validated' }
             .map { clone, bam, bai, _validated -> tuple(clone, bam, bai) }
             .combine(interval_ch)
             .map { clone, bam, bai, interval_name, interval ->
