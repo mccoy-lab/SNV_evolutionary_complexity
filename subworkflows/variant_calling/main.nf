@@ -51,7 +51,7 @@ workflow variant_calling {
         // Group gVCFs by interval, re-join with interval file for GenomicsDB
         grouped_vcfs = HAPLOTYPECALLER.out.vcf_files
             .map { clone, interval, vcf, tbi -> tuple(interval, vcf, tbi) }
-            .groupTuple(by: 0)
+            .groupTuple(by: 0, size: params.n_clones)
             .join(interval_ch, by: 0)
 
         // Build one GenomicsDB per interval (all clones)

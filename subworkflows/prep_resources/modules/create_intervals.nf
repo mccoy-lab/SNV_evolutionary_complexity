@@ -25,8 +25,12 @@ process CREATE_INTERVALS {
         prefix=""
     fi
 
+    # MT chromosome handling
+    if [ "\${prefix}" = "chr" ]; then mt="chrM"; else mt="MT"; fi
     chrom_args=\$(for c in \$(seq 1 22) X Y; do printf -- "-L \${prefix}\${c} "; done)
+    chrom_args="\${chrom_args} -L \${mt}"
 
+    # Create genomic intervals with GATK SplitIntervals
     mkdir -p genomic_intervals/
     gatk SplitIntervals \\
         -R ${ref} \\
