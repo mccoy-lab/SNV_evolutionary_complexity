@@ -37,7 +37,6 @@ process GENOMICSDB_IMPORT {
         --reader-threads ${task.cpus} \\
         --genomicsdb-shared-posixfs-optimizations true \\
         --bypass-feature-reader \\
-        --consolidate true \\
         --max-num-intervals-to-import-in-parallel 2
     """
 
