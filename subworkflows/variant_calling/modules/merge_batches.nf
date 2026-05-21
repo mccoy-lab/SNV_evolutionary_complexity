@@ -21,8 +21,32 @@ process MERGE_BATCHES {
     """
     ulimit -n 65536 || true
 
-    ls *.vcf.gz | grep -v '\\.tbi\$' | sort > input.list
+    ls *.vcf.gz | grep -v '\\.tbi\$' | sort > all.list
+
+    # Drop header-only (zero-record) VCFs — they crash bcftools merge 1.21.
+    : > input.list
+    while read -r f; do
+        if [ "\$(bcftools view -H "\$f" 2>/dev/null | head -1 | wc -l)" -gt 0 ]; then
+            echo "\$f" >> input.list
+        fi
+    done < all.list
+
     n=\$(wc -l < input.list)
+
+    if [ \$n -eq 0 ]; then
+        # All inputs are empty (or no inputs at all). Emit a valid header-only
+        # VCF so the channel shape is preserved for downstream processes.
+        first=\$(head -1 all.list || true)
+        if [ -n "\$first" ] && bcftools view -h "\$first" >/dev/null 2>&1; then
+            bcftools view -h "\$first" -Oz -o ${interval_name}.vcf.gz
+        else
+            # Fabricate a minimal valid VCF if no usable header exists anywhere.
+            printf '##fileformat=VCFv4.2\\n#CHROM\\tPOS\\tID\\tREF\\tALT\\tQUAL\\tFILTER\\tINFO\\n' \\
+                | bgzip -c > ${interval_name}.vcf.gz
+        fi
+        bcftools index -t ${interval_name}.vcf.gz
+        exit 0
+    fi
 
     if [ \$n -eq 1 ]; then
         cp \$(cat input.list) ${interval_name}.vcf.gz
