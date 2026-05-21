@@ -8,7 +8,7 @@ include { HAPLOTYPECALLER }       from "./modules/haplotypecaller.nf"
 include { COMBINE_GVCFS }         from "./modules/combine_gvcfs.nf"
 include { GENOTYPE_GVCFS }        from "./modules/genotype_gvcfs.nf"
 include { UNION_SITES }           from "./modules/union_sites.nf"
-include { GENOTYPE_GVCFS_FORCE }  from "./modules/genotype_gvcfs_force.nf"
+include { HAPLOTYPECALLER_GGA }   from "./modules/haplotypecaller_gga.nf"
 include { MERGE_BATCHES }         from "./modules/merge_batches.nf"
 
 
@@ -88,20 +88,22 @@ workflow variant_calling {
 
         UNION_SITES(sites_input)
 
-        // Force-call pass: re-genotype each (batch, interval) at the union sites
-        force_input = COMBINE_GVCFS.out.combined_gvcf
-            .map { bid, iv, gvcf, tbi -> tuple(iv, bid, gvcf, tbi) }
-            .combine(UNION_SITES.out.sites_vcf, by: 0)
-            .combine(interval_ch, by: 0)
-            .map { iv, bid, gvcf, tbi, sites, stbi, ivfile ->
-                tuple(bid, iv, gvcf, tbi, sites, stbi, ivfile)
+        // Force-call pass: per-sample HaplotypeCaller in GGA mode at union sites.
+        // No GVCF/DB join across samples — every clone is independent, and every
+        // union ALT is genotyped against the clone's reads (AD/PL emitted even
+        // with zero support).
+        gga_input = validated_clones
+            .combine(UNION_SITES.out.sites_vcf)
+            .map { clone, bam, bai, iv, sites, stbi ->
+                tuple(clone, iv, bam, bai, sites, stbi)
             }
 
-        GENOTYPE_GVCFS_FORCE(force_input, ref_ch)
+        HAPLOTYPECALLER_GGA(gga_input, ref_ch)
 
-        // Cross-batch merge per interval → restore (interval, vcf, tbi) shape
-        merge_input = GENOTYPE_GVCFS_FORCE.out.vcf
-            .map { _bid, iv, vcf, tbi -> tuple(iv, vcf, tbi) }
+        // Cross-sample merge per interval — every per-sample VCF already covers
+        // the full union allele set, so the merge is lossless.
+        merge_input = HAPLOTYPECALLER_GGA.out.vcf
+            .map { _clone, iv, vcf, tbi -> tuple(iv, vcf, tbi) }
             .groupTuple(by: 0)
 
         MERGE_BATCHES(merge_input)
