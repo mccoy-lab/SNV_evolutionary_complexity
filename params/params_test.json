@@ -11,7 +11,6 @@
     "aligned_to"            : "grch38",
 
     "scatter_count"         : 100,
-    "n_clones"              : null,
-    "genomicsdb_batch_size" : 50
+    "batch_size"            : 40
 
 }
