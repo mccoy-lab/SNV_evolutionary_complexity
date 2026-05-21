@@ -31,18 +31,6 @@ process HAPLOTYPECALLER_GGA {
         --read-index ${bai} \\
         --alleles ${sites_vcf} \\
         --intervals ${sites_vcf} \\
-        --disable-tool-default-annotations \\
-        -A DepthPerAlleleBySample \\
-        -A DepthPerSampleHC \\
-        -A Coverage \\
-        -A QualByDepth \\
-        -A FisherStrand \\
-        -A StrandOddsRatio \\
-        -A MappingQualityRankSumTest \\
-        -A ReadPosRankSumTest \\
-        -A RMSMappingQuality \\
-        -A BaseQualityRankSumTest \\
-        -A ChromosomeCounts \\
         --output ${clone_name}.${interval_name}.gga.vcf.gz
     """
 
