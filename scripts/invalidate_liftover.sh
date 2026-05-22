@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
-# Invalidate cached LIFTOVER_VCFS + downstream (CONCATENATE_VCFS, SPLIT_MULTIALLELIC)
-# work directories so `nextflow run ... -resume` re-executes them.
+# Remove work/<hash>/ directories listed by their short hash (e.g. "d8/578863").
+#
+# Reads short hashes from stdin (one per line, or as tabular `nextflow log`
+# output where the hash is in column 2). Each short hash is expanded to
+# work/<prefix>/<rest>* and rm -rf'd.
 #
 # Run from the directory that contains `work/`.
 # Default is dry-run; pass --apply to actually delete.
+#
+# Examples:
+#   nextflow log <run-name> -f hash,name | grep LIFTOVER_VCFS \
+#       | ./invalidate_liftover.sh
+#   ./invalidate_liftover.sh --apply < hashes.txt
 
 set -euo pipefail
 
@@ -17,40 +25,52 @@ if [ ! -d work ]; then
     exit 1
 fi
 
-TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+# Extract short hashes (xx/yyyyyy) from each line. Accepts whole `nextflow log`
+# rows (we pluck column 2) and bare hashes.
+hashes=$(awk '{
+    for (i=1; i<=NF; i++) {
+        if ($i ~ /^[0-9a-f]{2}\/[0-9a-f]{6,}$/) { print $i; break }
+    }
+}')
 
-# Match process scripts. Patterns chosen from each module's .command.sh.
-grep -rl 'bcftools +liftover'   work/*/*/.command.sh 2>/dev/null | xargs -r -n1 dirname > "$TMP/liftover.txt"  || true
-grep -rl 'gatk MergeVcfs'       work/*/*/.command.sh 2>/dev/null | xargs -r -n1 dirname > "$TMP/concat.txt"    || true
-grep -rl 'bcftools norm -m -any' work/*/*/.command.sh 2>/dev/null | xargs -r -n1 dirname > "$TMP/split.txt"    || true
+if [ -z "$hashes" ]; then
+    echo "No short hashes found in input." >&2
+    exit 1
+fi
 
-n_lift=$(wc -l <"$TMP/liftover.txt")
-n_cat=$(wc -l <"$TMP/concat.txt")
-n_split=$(wc -l <"$TMP/split.txt")
+n=$(printf '%s\n' "$hashes" | wc -l)
+echo "Read $n short hashes."
 
-echo "Found:"
-echo "  LIFTOVER_VCFS     : $n_lift dirs"
-echo "  CONCATENATE_VCFS  : $n_cat dirs"
-echo "  SPLIT_MULTIALLELIC: $n_split dirs"
-echo
+# Expand each to the matching work dir.
+dirs=()
+missing=0
+while IFS= read -r h; do
+    [ -z "$h" ] && continue
+    matches=( work/"$h"* )
+    if [ ! -e "${matches[0]}" ]; then
+        echo "  (no match) work/$h*" >&2
+        missing=$((missing+1))
+        continue
+    fi
+    for d in "${matches[@]}"; do
+        dirs+=("$d")
+    done
+done <<<"$hashes"
 
-if [ "$n_lift" -eq 0 ] && [ "$n_cat" -eq 0 ] && [ "$n_split" -eq 0 ]; then
-    echo "Nothing to do."
+echo "Resolved ${#dirs[@]} work dirs (missing: $missing)."
+[ ${#dirs[@]} -gt 0 ] && printf '  %s\n' "${dirs[@]:0:3}" "..."
+
+if [ ${#dirs[@]} -eq 0 ]; then
     exit 0
 fi
 
-echo "Sample paths:"
-head -3 "$TMP/liftover.txt" "$TMP/concat.txt" "$TMP/split.txt" 2>/dev/null || true
-echo
-
 if [ "$DRY_RUN" -eq 1 ]; then
+    echo
     echo "DRY RUN — no files deleted. Re-run with: $0 --apply"
     exit 0
 fi
 
+echo
 echo "Deleting..."
-xargs -r rm -rf < "$TMP/liftover.txt"
-xargs -r rm -rf < "$TMP/concat.txt"
-xargs -r rm -rf < "$TMP/split.txt"
+rm -rf -- "${dirs[@]}"
 echo "Done. Now run: nextflow run main.nf -params-file ... -profile ... -resume"
