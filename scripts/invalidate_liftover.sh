@@ -1,46 +1,129 @@
 #!/usr/bin/env bash
-# Find and remove all work/ subdirectories that ran LIFTOVER_VCFS, so that
-# `nextflow run ... -resume` re-executes them.
-#
-# Self-contained: scans work/ for tasks whose .command.sh contains the
-# liftover signature. No piping required.
-#
-# Run from the directory that contains `work/`.
-# Default is dry-run; pass --apply to delete.
+# Remove the lifted-over (*.grch38*) outputs from each LIFTOVER_VCFS work dir
+# so that `nextflow run ... -resume` re-executes them.
+# Run from the directory that contains work/.
 
-set -euo pipefail
+set -eu
 
-DRY_RUN=1
-if [ "${1:-}" = "--apply" ]; then
-    DRY_RUN=0
-fi
-
-if [ ! -d work ]; then
-    echo "Error: no 'work/' directory here. Run from your Nextflow run root." >&2
-    exit 1
-fi
-
-# Locate every .command.sh under work/ that ran bcftools +liftover.
-mapfile -t dirs < <(
-    find work -maxdepth 3 -name .command.sh -print0 2>/dev/null \
-      | xargs -0 grep -l 'bcftools +liftover' 2>/dev/null \
-      | xargs -n1 dirname
-)
-
-echo "Found ${#dirs[@]} LIFTOVER_VCFS work dirs."
-[ ${#dirs[@]} -gt 0 ] && printf '  %s\n' "${dirs[@]:0:3}" "..."
-
-if [ ${#dirs[@]} -eq 0 ]; then
-    exit 0
-fi
-
-if [ "$DRY_RUN" -eq 1 ]; then
-    echo
-    echo "DRY RUN — no files deleted. Re-run with: $0 --apply"
-    exit 0
-fi
-
-echo
-echo "Deleting..."
-rm -rf -- "${dirs[@]}"
-echo "Done. Now run: nextflow run main.nf -params-file ... -profile ... -resume"
+rm -f work/d8/578863*/*grch38*
+rm -f work/e0/27635d*/*grch38*
+rm -f work/3a/ab662c*/*grch38*
+rm -f work/d1/d2d8c7*/*grch38*
+rm -f work/53/3efb3c*/*grch38*
+rm -f work/7b/9d6494*/*grch38*
+rm -f work/7c/03fee8*/*grch38*
+rm -f work/85/87564c*/*grch38*
+rm -f work/09/decdb8*/*grch38*
+rm -f work/c1/10900b*/*grch38*
+rm -f work/39/213450*/*grch38*
+rm -f work/c4/d5a592*/*grch38*
+rm -f work/cb/930891*/*grch38*
+rm -f work/b2/0ef924*/*grch38*
+rm -f work/2f/1d169d*/*grch38*
+rm -f work/f1/7006ff*/*grch38*
+rm -f work/d2/97344c*/*grch38*
+rm -f work/78/35038d*/*grch38*
+rm -f work/67/f9790e*/*grch38*
+rm -f work/5d/241bc4*/*grch38*
+rm -f work/bc/d0edde*/*grch38*
+rm -f work/a2/16cceb*/*grch38*
+rm -f work/e8/acab34*/*grch38*
+rm -f work/d1/1ffb7d*/*grch38*
+rm -f work/fc/12c4c7*/*grch38*
+rm -f work/cc/e225ed*/*grch38*
+rm -f work/a1/47527f*/*grch38*
+rm -f work/32/b51491*/*grch38*
+rm -f work/9c/86ec81*/*grch38*
+rm -f work/66/d806e0*/*grch38*
+rm -f work/f7/8f3923*/*grch38*
+rm -f work/3b/a6f34d*/*grch38*
+rm -f work/6f/71884a*/*grch38*
+rm -f work/70/cc4140*/*grch38*
+rm -f work/6f/bd0e93*/*grch38*
+rm -f work/32/d966ff*/*grch38*
+rm -f work/de/ef7190*/*grch38*
+rm -f work/9c/b38d3c*/*grch38*
+rm -f work/ff/e54790*/*grch38*
+rm -f work/f8/37a8c9*/*grch38*
+rm -f work/1c/238733*/*grch38*
+rm -f work/af/db5184*/*grch38*
+rm -f work/8a/f2018d*/*grch38*
+rm -f work/46/87d8e9*/*grch38*
+rm -f work/0c/f42512*/*grch38*
+rm -f work/fe/959de1*/*grch38*
+rm -f work/ec/883d3c*/*grch38*
+rm -f work/8f/9f2cce*/*grch38*
+rm -f work/06/fe2e4d*/*grch38*
+rm -f work/1d/f8ce00*/*grch38*
+rm -f work/e3/b809cf*/*grch38*
+rm -f work/0b/bcf2e2*/*grch38*
+rm -f work/17/5340e9*/*grch38*
+rm -f work/48/4d5923*/*grch38*
+rm -f work/7f/0bfc8a*/*grch38*
+rm -f work/87/6250ac*/*grch38*
+rm -f work/67/cf4f57*/*grch38*
+rm -f work/ee/feb20a*/*grch38*
+rm -f work/f6/877590*/*grch38*
+rm -f work/54/430e0e*/*grch38*
+rm -f work/ce/49461c*/*grch38*
+rm -f work/f0/9fe31b*/*grch38*
+rm -f work/38/26aaaf*/*grch38*
+rm -f work/e0/cdc925*/*grch38*
+rm -f work/7f/28ad11*/*grch38*
+rm -f work/8c/f51c7e*/*grch38*
+rm -f work/e4/3ff71b*/*grch38*
+rm -f work/fe/89fd27*/*grch38*
+rm -f work/f6/9226d1*/*grch38*
+rm -f work/cd/78c776*/*grch38*
+rm -f work/b8/7eb8e2*/*grch38*
+rm -f work/93/d567dc*/*grch38*
+rm -f work/e3/cf8d2a*/*grch38*
+rm -f work/85/9d492a*/*grch38*
+rm -f work/06/189507*/*grch38*
+rm -f work/27/b6c014*/*grch38*
+rm -f work/06/5d641f*/*grch38*
+rm -f work/44/869c6e*/*grch38*
+rm -f work/b5/3a38dd*/*grch38*
+rm -f work/8b/dc6f4d*/*grch38*
+rm -f work/d6/7df411*/*grch38*
+rm -f work/47/57ed64*/*grch38*
+rm -f work/71/11e7d6*/*grch38*
+rm -f work/51/86b926*/*grch38*
+rm -f work/29/bc762a*/*grch38*
+rm -f work/0c/f834b4*/*grch38*
+rm -f work/29/5a88fc*/*grch38*
+rm -f work/76/6419ea*/*grch38*
+rm -f work/57/ebff02*/*grch38*
+rm -f work/a0/a3cb76*/*grch38*
+rm -f work/2e/af3107*/*grch38*
+rm -f work/bd/f367a8*/*grch38*
+rm -f work/37/933643*/*grch38*
+rm -f work/b6/6e742b*/*grch38*
+rm -f work/b8/ddeac0*/*grch38*
+rm -f work/0a/6edfba*/*grch38*
+rm -f work/ae/f4c23f*/*grch38*
+rm -f work/b1/bef59d*/*grch38*
+rm -f work/fb/448166*/*grch38*
+rm -f work/f7/bf6b0c*/*grch38*
+rm -f work/86/b1e0fc*/*grch38*
+rm -f work/c1/bff632*/*grch38*
+rm -f work/09/8e37d8*/*grch38*
+rm -f work/47/9f42bc*/*grch38*
+rm -f work/52/06a1c7*/*grch38*
+rm -f work/15/6ba1ca*/*grch38*
+rm -f work/77/3b899e*/*grch38*
+rm -f work/87/852aae*/*grch38*
+rm -f work/c0/a1f558*/*grch38*
+rm -f work/00/bb50eb*/*grch38*
+rm -f work/96/a70f5b*/*grch38*
+rm -f work/c6/b43e16*/*grch38*
+rm -f work/f0/7133fe*/*grch38*
+rm -f work/91/3d0414*/*grch38*
+rm -f work/cc/070b3d*/*grch38*
+rm -f work/73/4c63b5*/*grch38*
+rm -f work/75/67160d*/*grch38*
+rm -f work/07/28c399*/*grch38*
+rm -f work/c0/9d039c*/*grch38*
+rm -f work/3e/a97f03*/*grch38*
+rm -f work/b6/f1b12a*/*grch38*
+rm -f work/8f/d520e8*/*grch38*
