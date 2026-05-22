@@ -15,7 +15,7 @@ process MERGE_BATCHES {
     output:
     tuple val(interval_name),
         path("${interval_name}.vcf.gz"),
-        path("${interval_name}.vcf.gz.tbi"), emit: merged_vcf
+        path("${interval_name}.vcf.gz.tbi"), emit: merged_vcf, optional: true
 
     script:
     """
@@ -34,17 +34,10 @@ process MERGE_BATCHES {
     n=\$(wc -l < input.list)
 
     if [ \$n -eq 0 ]; then
-        # All inputs are empty (or no inputs at all). Emit a valid header-only
-        # VCF so the channel shape is preserved for downstream processes.
-        first=\$(head -1 all.list || true)
-        if [ -n "\$first" ] && bcftools view -h "\$first" >/dev/null 2>&1; then
-            bcftools view -h "\$first" -Oz -o ${interval_name}.vcf.gz
-        else
-            # Fabricate a minimal valid VCF if no usable header exists anywhere.
-            printf '##fileformat=VCFv4.2\\n#CHROM\\tPOS\\tID\\tREF\\tALT\\tQUAL\\tFILTER\\tINFO\\n' \\
-                | bgzip -c > ${interval_name}.vcf.gz
-        fi
-        bcftools index -t ${interval_name}.vcf.gz
+        # All inputs empty — nothing meaningful to merge for this interval.
+        # Skip output; the channel will simply drop this interval and
+        # downstream CONCATENATE_VCFS will never see it (optional output).
+        echo "All inputs for ${interval_name} are header-only; skipping." >&2
         exit 0
     fi
 
