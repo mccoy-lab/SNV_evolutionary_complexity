@@ -1,17 +1,12 @@
 #!/usr/bin/env bash
-# Remove work/<hash>/ directories listed by their short hash (e.g. "d8/578863").
+# Find and remove all work/ subdirectories that ran LIFTOVER_VCFS, so that
+# `nextflow run ... -resume` re-executes them.
 #
-# Reads short hashes from stdin (one per line, or as tabular `nextflow log`
-# output where the hash is in column 2). Each short hash is expanded to
-# work/<prefix>/<rest>* and rm -rf'd.
+# Self-contained: scans work/ for tasks whose .command.sh contains the
+# liftover signature. No piping required.
 #
 # Run from the directory that contains `work/`.
-# Default is dry-run; pass --apply to actually delete.
-#
-# Examples:
-#   nextflow log <run-name> -f hash,name | grep LIFTOVER_VCFS \
-#       | ./invalidate_liftover.sh
-#   ./invalidate_liftover.sh --apply < hashes.txt
+# Default is dry-run; pass --apply to delete.
 
 set -euo pipefail
 
@@ -25,39 +20,14 @@ if [ ! -d work ]; then
     exit 1
 fi
 
-# Extract short hashes (xx/yyyyyy) from each line. Accepts whole `nextflow log`
-# rows (we pluck column 2) and bare hashes.
-hashes=$(awk '{
-    for (i=1; i<=NF; i++) {
-        if ($i ~ /^[0-9a-f]{2}\/[0-9a-f]{6,}$/) { print $i; break }
-    }
-}')
+# Locate every .command.sh under work/ that ran bcftools +liftover.
+mapfile -t dirs < <(
+    find work -maxdepth 3 -name .command.sh -print0 2>/dev/null \
+      | xargs -0 grep -l 'bcftools +liftover' 2>/dev/null \
+      | xargs -n1 dirname
+)
 
-if [ -z "$hashes" ]; then
-    echo "No short hashes found in input." >&2
-    exit 1
-fi
-
-n=$(printf '%s\n' "$hashes" | wc -l)
-echo "Read $n short hashes."
-
-# Expand each to the matching work dir.
-dirs=()
-missing=0
-while IFS= read -r h; do
-    [ -z "$h" ] && continue
-    matches=( work/"$h"* )
-    if [ ! -e "${matches[0]}" ]; then
-        echo "  (no match) work/$h*" >&2
-        missing=$((missing+1))
-        continue
-    fi
-    for d in "${matches[@]}"; do
-        dirs+=("$d")
-    done
-done <<<"$hashes"
-
-echo "Resolved ${#dirs[@]} work dirs (missing: $missing)."
+echo "Found ${#dirs[@]} LIFTOVER_VCFS work dirs."
 [ ${#dirs[@]} -gt 0 ] && printf '  %s\n' "${dirs[@]:0:3}" "..."
 
 if [ ${#dirs[@]} -eq 0 ]; then
