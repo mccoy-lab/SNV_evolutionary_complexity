@@ -2,9 +2,10 @@
 nextflow.enable.dsl = 2
 
 // Include subworkflows
-include { prep_resources }  from "./subworkflows/prep_resources/main"
-include { variant_calling } from "./subworkflows/variant_calling/main"
-include { process_vcf }     from "./subworkflows/process_vcf/main"
+include { prep_resources }            from "./subworkflows/prep_resources/main"
+include { variant_calling }           from "./subworkflows/variant_calling/main"
+include { process_vcf }               from "./subworkflows/process_vcf/main"
+include { realign as realign_sub }   from "./subworkflows/realign/main"
 
 
 //
@@ -105,6 +106,28 @@ workflow {
 
     // Merge scatters + split multiallelic (liftover GRCh37→GRCh38 only if needed)
     process_vcf(variant_calling.out.multisample_vcf)
+
+}
+
+
+//----------------------------------------------------------------------------//
+// realign entry — re-align input BAMs to params.grch38
+// (BAM2FASTQ → BWA → MARKDUPLICATES). Output: ${params.output_folder}/realigned
+//----------------------------------------------------------------------------//
+
+workflow realign {
+
+    println "\n"
+    println "nf-scWGS-pp realign: re-aligning input BAMs to params.grch38."
+    println "Usage: nextflow run main.nf -entry realign -params-file <params.json> -profile <profile>"
+    println "\n"
+
+    // Discover input BAMs; clone name = filename prefix before first '.'
+    // e.g. PD40315ac.v1.sample.dupmarked.bam -> PD40315ac
+    input_bam_ch = Channel.fromPath("${params.input_folder}/*.bam")
+        .map { bam -> tuple(bam.name.tokenize('.')[0], bam) }
+
+    realign_sub(input_bam_ch)
 
 }
 
