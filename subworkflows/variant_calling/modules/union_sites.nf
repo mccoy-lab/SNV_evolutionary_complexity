@@ -34,8 +34,8 @@ process UNION_SITES {
 
     if [ \$n -eq 0 ]; then
         # No variant sites in any batch for this interval — emit nothing.
-        # The optional output drops this interval so HAPLOTYPECALLER_GGA and
-        # MERGE_BATCHES never see it.
+        # The optional output drops this interval so HAPLOTYPECALLER_GGA
+        # never sees it.
         echo "All inputs for ${interval_name} are header-only; skipping." >&2
         exit 0
     fi
