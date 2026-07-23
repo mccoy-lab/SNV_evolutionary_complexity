@@ -1,4 +1,4 @@
-// HAPLOTYPECALLER_GGA module (force-call at union sites, genotype-given-alleles)
+// HAPLOTYPECALLER_GGA module (force-call at union sites, genotype-given-alleles, GVCF mode)
 
 nextflow.enable.dsl = 2
 
@@ -18,8 +18,8 @@ process HAPLOTYPECALLER_GGA {
     output:
     tuple val(clone_name),
         val(interval_name),
-        path("${clone_name}.${interval_name}.gga.vcf.gz"),
-        path("${clone_name}.${interval_name}.gga.vcf.gz.tbi"), emit: vcf
+        path("${clone_name}.${interval_name}.gga.g.vcf.gz"),
+        path("${clone_name}.${interval_name}.gga.g.vcf.gz.tbi"), emit: gvcf
 
     script:
     """
@@ -31,13 +31,15 @@ process HAPLOTYPECALLER_GGA {
         --read-index ${bai} \\
         --alleles ${sites_vcf} \\
         --intervals ${sites_vcf} \\
-        --output ${clone_name}.${interval_name}.gga.vcf.gz
+        --interval-padding 100 \\
+        -ERC GVCF \\
+        --output ${clone_name}.${interval_name}.gga.g.vcf.gz
     """
 
     stub:
     """
-    touch ${clone_name}.${interval_name}.gga.vcf.gz
-    touch ${clone_name}.${interval_name}.gga.vcf.gz.tbi
+    touch ${clone_name}.${interval_name}.gga.g.vcf.gz
+    touch ${clone_name}.${interval_name}.gga.g.vcf.gz.tbi
     """
 
 }

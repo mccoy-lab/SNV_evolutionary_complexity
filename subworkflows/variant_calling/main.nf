@@ -9,7 +9,8 @@ include { COMBINE_GVCFS }         from "./modules/combine_gvcfs.nf"
 include { GENOTYPE_GVCFS }        from "./modules/genotype_gvcfs.nf"
 include { UNION_SITES }           from "./modules/union_sites.nf"
 include { HAPLOTYPECALLER_GGA }   from "./modules/haplotypecaller_gga.nf"
-include { MERGE_BATCHES }         from "./modules/merge_batches.nf"
+include { COMBINE_GVCFS   as COMBINE_GVCFS_GGA }   from "./modules/combine_gvcfs.nf"
+include { GENOTYPE_GVCFS  as GENOTYPE_GVCFS_GGA }  from "./modules/genotype_gvcfs.nf"
 
 
 //
@@ -88,10 +89,10 @@ workflow variant_calling {
 
         UNION_SITES(sites_input)
 
-        // Force-call pass: per-sample HaplotypeCaller in GGA mode at union sites.
-        // No GVCF/DB join across samples — every clone is independent, and every
-        // union ALT is genotyped against the clone's reads (AD/PL emitted even
-        // with zero support).
+        // Force-call pass: per-sample HaplotypeCaller in GGA mode at union sites,
+        // now in GVCF mode so we can jointly re-genotype afterward rather than
+        // rely on a single-pass force-called VCF (which can leave AD/PL empty
+        // for samples where local assembly under --alleles is marginal).
         gga_input = validated_clones
             .combine(UNION_SITES.out.sites_vcf)
             .map { clone, bam, bai, iv, sites, stbi ->
@@ -100,16 +101,28 @@ workflow variant_calling {
 
         HAPLOTYPECALLER_GGA(gga_input, ref_ch)
 
-        // Cross-sample merge per interval — every per-sample VCF already covers
-        // the full union allele set, so the merge is lossless.
-        merge_input = HAPLOTYPECALLER_GGA.out.vcf
-            .map { _clone, iv, vcf, tbi -> tuple(iv, vcf, tbi) }
+        // Group all per-clone GGA gVCFs by interval; attach the interval file
+        // (same scatter interval used throughout, not the union sites file —
+        // COMBINE_GVCFS only needs -L to bound the operation).
+        // A single fixed 'batch_id' is used since we're not sub-batching here:
+        // every validated clone's GGA gVCF for this interval goes into one
+        // CombineGVCFs call.
+        gga_gvcfs_by_interval = HAPLOTYPECALLER_GGA.out.gvcf
+            .map { _clone, iv, gvcf, tbi -> tuple(iv, gvcf, tbi) }
             .groupTuple(by: 0)
+            .combine(interval_ch, by: 0)
+            .map { iv, gvcfs, tbis, ivfile -> tuple('gga_all', iv, gvcfs, tbis, ivfile) }
 
-        MERGE_BATCHES(merge_input)
+        COMBINE_GVCFS_GGA(gga_gvcfs_by_interval, ref_ch)
+
+        // Final joint genotyping at union sites — this IS the cross-sample
+        // merge; GenotypeGVCFs produces one fully-annotated multisample VCF
+        // per interval directly, so no separate bcftools-merge step is needed.
+        GENOTYPE_GVCFS_GGA(COMBINE_GVCFS_GGA.out.combined_gvcf, ref_ch)
 
     emit:
-        multisample_vcf = MERGE_BATCHES.out.merged_vcf
+        multisample_vcf = GENOTYPE_GVCFS_GGA.out.multisample_vcf
+            .map { _bid, iv, vcf, tbi -> tuple(iv, vcf, tbi) }
 
 }
 
