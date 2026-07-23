@@ -12,7 +12,8 @@ process CONCATENATE_VCFS {
     path(all_files)   // *.vcf.gz + *.vcf.gz.tbi (lifted or passthrough, collected)
 
     output:
-    path("${params.individual}.grch38.vcf.gz"), emit: merged_vcf
+    tuple path("${params.individual}.grch38.vcf.gz"),
+          path("${params.individual}.grch38.vcf.gz.tbi"), emit: merged_vcf
 
     script:
     """
@@ -28,9 +29,7 @@ process CONCATENATE_VCFS {
     stub:
     """
     touch ${params.individual}.grch38.vcf.gz
+    touch ${params.individual}.grch38.vcf.gz.tbi
     """
 
 }
-
-
-//

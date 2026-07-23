@@ -10,9 +10,10 @@ process SPLIT_MULTIALLELIC {
     publishDir "${params.output_folder}/${params.individual}", mode: 'copy'
 
     input:
-    path(vcf)
+    tuple path(vcf), path(vcf_index)
 
     output:
+    tuple path(vcf), path(vcf_index),                           emit: input_vcf
     tuple path("${params.individual}.grch38.split.vcf.gz"),
           path("${params.individual}.grch38.split.vcf.gz.tbi"), emit: final_vcf
 

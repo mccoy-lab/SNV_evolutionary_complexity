@@ -8,6 +8,8 @@ backup/
 .snakemake/
 .vscode/
 example_data/*.bam
+run_nf.sh
+results/
 
 # Nextflow
 .nextflow
