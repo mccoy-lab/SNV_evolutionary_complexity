@@ -90,16 +90,16 @@ workflow {
     println "Usage: nextflow run main.nf -params-file <params.json> -profile <profile>"
     println "\n"
 
-    // Build reference index and scatter intervals
-    prep_resources()
-
     // Discover clone BAMs from input folder; clone name = filename sans .bam
     input_bam_ch = Channel.fromPath("${params.input_folder}/*.bam")
         .map { bam -> tuple(bam.baseName, bam) }
 
+    // Build reference index, scatter intervals, and verify/fix input BAM sort order
+    prep_resources(input_bam_ch)
+
     // Per-clone, per-interval variant calling → joint genotyping
     variant_calling(
-        input_bam_ch,
+        prep_resources.out.sorted_bam_ch,
         prep_resources.out.interval_ch,
         prep_resources.out.ref_ch
     )
