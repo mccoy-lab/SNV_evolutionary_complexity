@@ -4,6 +4,7 @@ nextflow.enable.dsl = 2
 
 include { CREATE_REFERENCE_INDEX } from "./modules/create_reference_index.nf"
 include { CREATE_INTERVALS }       from "./modules/create_intervals.nf"
+include { CHECK_BAM_SORT }         from "./modules/check_bam_sort.nf"
 
 
 //
@@ -14,6 +15,9 @@ include { CREATE_INTERVALS }       from "./modules/create_intervals.nf"
 //----------------------------------------------------------------------------//
 
 workflow prep_resources {
+
+    take:
+        input_bam_ch   // val(clone_name), path(bam)
 
     main:
 
@@ -60,9 +64,15 @@ workflow prep_resources {
             .map { fai, dict -> tuple(file(calling_ref), fai, dict) }
             .first()
 
+        // Verify each input BAM is coordinate-sorted (via the header SO tag);
+        // re-sort into a temporary BAM when it isn't, so every downstream
+        // step can assume sorted input.
+        CHECK_BAM_SORT(input_bam_ch)
+
     emit:
-        interval_ch = interval_ch
-        ref_ch      = ref_ch
+        interval_ch   = interval_ch
+        ref_ch        = ref_ch
+        sorted_bam_ch = CHECK_BAM_SORT.out.bam
 
 }
 

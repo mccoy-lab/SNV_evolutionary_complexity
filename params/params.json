@@ -1,0 +1,16 @@
+{
+
+    "input_folder"          : "/projects/somatic_evolution/data/deboy_et_al_2023_pot1/A_samples",
+    "individual"            : "pot1A",
+    "output_folder"         : "/projects/somatic_evolution/users/mtassia1/SNV_evolutionary_complexity/results",
+
+    "grch37"                : "/projects/somatic_evolution/users/mtassia1/SNV_evolutionary_complexity/resources/hs37d5.fa",
+    "grch38"                : "/projects/somatic_evolution/users/mtassia1/SNV_evolutionary_complexity/resources/GRCh38.d1.vd1.fa",
+    "chain"                 : "/projects/somatic_evolution/users/mtassia1/SNV_evolutionary_complexity/resources/hg19ToHg38.over.chain.gz",
+
+    "aligned_to"            : "grch38",
+
+    "scatter_count"         : 100,
+    "batch_size"            : 40
+
+}
