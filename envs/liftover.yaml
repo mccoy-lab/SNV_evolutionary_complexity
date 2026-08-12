@@ -1,4 +1,4 @@
-name: liftover
+name: nf_liftover
 channels:
   - conda-forge
   - bioconda

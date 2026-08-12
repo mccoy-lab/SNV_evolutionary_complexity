@@ -1,4 +1,4 @@
-name: cram_to_vcf
+name: nf_variant_calling
 channels:
   - conda-forge
   - bioconda
