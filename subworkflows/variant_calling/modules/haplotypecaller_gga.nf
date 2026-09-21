@@ -32,7 +32,6 @@ process HAPLOTYPECALLER_GGA {
         --alleles ${sites_vcf} \\
         --intervals ${sites_vcf} \\
         --interval-padding 100 \\
-        --max-num-pl-values 1000 \\
         -ERC GVCF \\
         --output ${clone_name}.${interval_name}.gga.g.vcf.gz
     """

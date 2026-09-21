@@ -21,10 +21,19 @@ process GENOTYPE_GVCFS {
 
     script:
     """
+    # Drop variant records where no genotype carries PLs (e.g. highly
+    # multi-allelic force-called sites): GenotypeGVCFs crashes on them
+    # ("must contain at least one genotype with likelihoods") instead of
+    # skipping them. Reference blocks are left untouched.
+    no_pl='N_ALT>1 && N_PASS(FMT/PL[:0]!=".")==0'
+    bcftools view -e "\$no_pl" -Oz -o pl_filtered.g.vcf.gz ${combined_gvcf}
+    bcftools index -t pl_filtered.g.vcf.gz
+    echo "Dropped \$(bcftools view -H -i "\$no_pl" ${combined_gvcf} | wc -l) record(s) without PLs." >&2
+
     gatk GenotypeGVCFs \\
         --java-options "-Xmx${(task.memory.toGiga() * 0.85).intValue()}g" \\
         -R ${ref} \\
-        -V ${combined_gvcf} \\
+        -V pl_filtered.g.vcf.gz \\
         -O ${batch_id}.${interval_name}.vcf.gz
     """
 
