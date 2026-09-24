@@ -21,14 +21,15 @@ process GENOTYPE_GVCFS {
 
     script:
     """
-    # Drop variant records where no genotype carries PLs (e.g. highly
-    # multi-allelic force-called sites): GenotypeGVCFs crashes on them
-    # ("must contain at least one genotype with likelihoods") instead of
-    # skipping them. Reference blocks are left untouched.
-    no_pl='N_ALT>1 && N_PASS(FMT/PL[:0]!=".")==0'
+    # Drop variant records with no usable PLs. GATK 4.6.2 also clears PLs
+    # from no-call genotypes with DP=0 and GQ=0 during allele subsetting.
+    # The gVCF merger makes genotypes no-call before this step, so those
+    # PLs cannot rescue a site. Use sample-wise & and | inside N_PASS.
+    # Missing DP/GQ is not explicit zero; reference blocks stay untouched.
+    no_pl='N_ALT>1 && N_PASS(FMT/PL[:0]!="." & (FMT/DP!=0 | FMT/GQ!=0))==0'
     bcftools view -e "\$no_pl" -Oz -o pl_filtered.g.vcf.gz ${combined_gvcf}
     bcftools index -t pl_filtered.g.vcf.gz
-    echo "Dropped \$(bcftools view -H -i "\$no_pl" ${combined_gvcf} | wc -l) record(s) without PLs." >&2
+    echo "Dropped \$(bcftools view -H -i "\$no_pl" ${combined_gvcf} | wc -l) record(s) without usable PLs." >&2
 
     gatk GenotypeGVCFs \\
         --java-options "-Xmx${(task.memory.toGiga() * 0.85).intValue()}g" \\
