@@ -70,9 +70,11 @@ Design notes: [docs/forcecall_plan.md](docs/forcecall_plan.md).
    | Read model | `min(BQ, MQ)` per read (GATK-style likelihood, below) | GATK local reassembly and PairHMM |
    | Output fields | `GT:AD:DP:GQ:PL`; INFO `NCALLERS;AC;AN;AF;DP` | GATK-native FORMAT and INFO |
    | Cost | One pileup per clone and interval; no JVM | HaplotypeCaller in windows around the sites |
-   | Given alleles | Always output | Always output (`gga_force_output`, see below) |
+   | Given alleles | Always output | Output when GATK keeps the allele (`gga_force_output`, see below); the rest is reported |
 
    `gatk` is the force-call pass of the discovery workflow, fed with the existing calls instead of a discovery pass. `GENOTYPE_GVCFS_FORCED` passes the sites to `GenotypeGVCFs --force-output-intervals`: by default GATK drops a site whose QUAL is below the call confidence (30), which would silently remove weak given alleles.
+
+   The output is restricted to the given alleles. HaplotypeCaller also reports what it assembles itself (SNVs, indels, `*` alleles) and GenotypeGVCFs trims given alleles that no clone supports (the site then has `ALT=.`); `GENOTYPE_GVCFS_FORCED` splits the records to biallelic and keeps exactly the given (CHROM, POS, REF, ALT) with `bcftools isec -c none`. Two side files per interval go to `<output>/<individual>/gatk_forced/`: `*.denovo.vcf.gz` (records dropped because they are not a given allele) and `*.missing.vcf.gz` (given alleles GATK did not emit), and the task log prints the counts. Use the discovery workflow when the aim is what GATK finds, and `forcecall` when the aim is the genotypes of the given alleles.
 4. **`process_vcf`**: as above.
 
 Clone names: the BAM file name up to the first `.` (`PD37580a_lo0002.sample.dupmarked.bam` gives `PD37580a_lo0002`). This differs from the discovery entry, which uses the whole name without `.bam`. The existing calls are not matched to BAMs by name: the union of sites is genotyped in every BAM.

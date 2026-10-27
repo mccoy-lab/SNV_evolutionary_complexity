@@ -1,4 +1,4 @@
-// GENOTYPE_GVCFS_FORCED module (joint genotyping that outputs every given site)
+// GENOTYPE_GVCFS_FORCED module (joint genotyping restricted to the given alleles)
 
 nextflow.enable.dsl = 2
 
@@ -8,6 +8,8 @@ process GENOTYPE_GVCFS_FORCED {
 
     tag "${batch_id}: ${interval_name}"
     label 'gatk'
+    publishDir "${params.output_folder}/${params.individual}/gatk_forced", mode: 'copy',
+        pattern: "*.{denovo,missing}.vcf.gz"
 
     input:
     tuple val(batch_id), val(interval_name), path(combined_gvcf), path(combined_gvcf_tbi),
@@ -19,6 +21,7 @@ process GENOTYPE_GVCFS_FORCED {
         val(interval_name),
         path("${batch_id}.${interval_name}.vcf.gz"),
         path("${batch_id}.${interval_name}.vcf.gz.tbi"), emit: multisample_vcf
+    path "${batch_id}.${interval_name}.{denovo,missing}.vcf.gz", emit: qc
 
     script:
     // By default GenotypeGVCFs drops a site whose QUAL is below the call-confidence threshold (30).
@@ -40,13 +43,33 @@ process GENOTYPE_GVCFS_FORCED {
         -R ${ref} \\
         -V pl_filtered.g.vcf.gz \\
         ${force_args} \\
-        -O ${batch_id}.${interval_name}.vcf.gz
+        -O raw.vcf.gz
+
+    # HaplotypeCaller also reports what it assembles itself, and GenotypeGVCFs trims given alleles
+    # without support. Keep exactly the given alleles (split to biallelic records, as the final
+    # output is); everything else goes to a side file.
+    bcftools norm -m -any -Oz -o raw.split.vcf.gz raw.vcf.gz
+    bcftools index -t raw.split.vcf.gz
+    bcftools norm -m -any -Oz -o sites.split.vcf.gz ${sites_vcf}
+    bcftools index -t sites.split.vcf.gz
+
+    bcftools isec -c none -n=2 -w1 -Oz -o ${batch_id}.${interval_name}.vcf.gz raw.split.vcf.gz sites.split.vcf.gz
+    bcftools isec -c none -C -w1 -Oz -o ${batch_id}.${interval_name}.denovo.vcf.gz raw.split.vcf.gz sites.split.vcf.gz
+    bcftools isec -c none -C -w1 -Oz -o ${batch_id}.${interval_name}.missing.vcf.gz sites.split.vcf.gz raw.split.vcf.gz
+    bcftools index -t ${batch_id}.${interval_name}.vcf.gz
+
+    n_given=\$(bcftools view -H sites.split.vcf.gz | wc -l)
+    n_kept=\$(bcftools view -H ${batch_id}.${interval_name}.vcf.gz | wc -l)
+    n_denovo=\$(bcftools view -H ${batch_id}.${interval_name}.denovo.vcf.gz | wc -l)
+    echo "Given alleles: \$n_given; genotyped and kept: \$n_kept; not emitted by GATK: \$((n_given - n_kept)); other alleles dropped: \$n_denovo." >&2
     """
 
     stub:
     """
     touch ${batch_id}.${interval_name}.vcf.gz
     touch ${batch_id}.${interval_name}.vcf.gz.tbi
+    touch ${batch_id}.${interval_name}.denovo.vcf.gz
+    touch ${batch_id}.${interval_name}.missing.vcf.gz
     """
 
 }

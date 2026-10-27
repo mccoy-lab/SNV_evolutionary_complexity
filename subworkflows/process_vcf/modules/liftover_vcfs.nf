@@ -20,27 +20,13 @@ process LIFTOVER_VCFS {
         path("${interval_name}.grch38.vcf.gz.tbi"), emit: lifted_vcf
 
     script:
-    // Forced output (forcecall, genotyper=gatk) also emits sites where no alt survived genotyping:
-    // GATK then writes MLEAC/MLEAF (Number=A) with one value for zero ALT alleles, which +liftover rejects.
-    // It also carries spanning-deletion alleles (ALT '*'), on which +liftover hangs: split multiallelic
-    // records and drop the '*' lines first (SPLIT_MULTIALLELIC splits them downstream anyway).
-    def gatk      = params.genotyper == 'gatk'
-    def drop_tags = gatk ? "--drop-tags INFO/MLEAC,INFO/MLEAF" : ""
-    def prefilter = gatk ? """
-    bcftools norm -m -any -Oz -o prefiltered.vcf.gz ${vcf}
-    echo "Dropped \$(bcftools view -H -i 'ALT="*"' prefiltered.vcf.gz | wc -l) spanning-deletion record(s)." >&2
-    bcftools view -e 'ALT="*"' -Oz -o split.vcf.gz prefiltered.vcf.gz
-    """ : ""
-    def input_vcf = gatk ? "split.vcf.gz" : vcf
     """
-    ${prefilter}
-    bcftools +liftover --no-version -Ou ${input_vcf} -- \\
+    bcftools +liftover --no-version -Ou ${vcf} -- \\
         -s ${params.grch37} \\
         -f ${params.grch38} \\
         -c ${params.chain} \\
         --reject ${interval_name}.reject.vcf.gz \\
         --reject-type z \\
-        ${drop_tags} \\
         --write-src | \\
     bcftools sort -O z -o ${interval_name}.grch38.vcf.gz
     bcftools index --tbi ${interval_name}.grch38.vcf.gz
