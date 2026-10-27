@@ -1,0 +1,27 @@
+{
+
+    "input_folder"          : "/path/to/PD37580/bams",
+    "existing_calls"        : "/path/to/PD37580/caveman/*.caveman_c.flag.vcf.gz",
+    "individual"            : "PD37580",
+    "output_folder"         : "/path/to/results",
+
+    "grch37"                : "/path/to/resources/hs37d5.fa",
+    "grch38"                : "/path/to/resources/GRCh38.d1.vd1.fa",
+    "chain"                 : "/path/to/resources/hg19ToHg38.over.chain.gz",
+
+    "aligned_to"            : "grch37",
+
+    "scatter_count"         : 20,
+
+    "existing_calls_filter" : "PASS",
+    "variant_types"         : "snps",
+    "min_callers"           : 1,
+
+    "genotyper"             : "pileup",
+
+    "min_mq"                : 0,
+    "min_bq"                : 0,
+    "ploidy"                : 2,
+    "gl_model"              : "pileup"
+
+}

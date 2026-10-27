@@ -18,3 +18,11 @@ slurm_logs/
 .nextflow.*
 work/
 trace.txt
+
+# forcecall local tests
+tests/.e2e_work/
+__pycache__/
+.pytest_cache/
+
+# local data (VCFs, BAMs, comparison outputs)
+scratch/
