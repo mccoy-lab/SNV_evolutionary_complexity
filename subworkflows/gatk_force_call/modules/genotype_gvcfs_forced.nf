@@ -1,4 +1,4 @@
-// GENOTYPE_GVCFS_FORCED module (joint genotyping restricted to the given alleles)
+// GENOTYPE_GVCFS_FORCED module (joint genotyping at the given sites; records kept whole, given alleles annotated)
 
 nextflow.enable.dsl = 2
 
@@ -9,7 +9,7 @@ process GENOTYPE_GVCFS_FORCED {
     tag "${batch_id}: ${interval_name}"
     label 'gatk'
     publishDir "${params.output_folder}/${params.individual}/gatk_forced", mode: 'copy',
-        pattern: "*.{denovo,missing}.vcf.gz"
+        pattern: "*.{dropped.vcf.gz,missing.tsv}"
 
     input:
     tuple val(batch_id), val(interval_name), path(combined_gvcf), path(combined_gvcf_tbi),
@@ -21,7 +21,8 @@ process GENOTYPE_GVCFS_FORCED {
         val(interval_name),
         path("${batch_id}.${interval_name}.vcf.gz"),
         path("${batch_id}.${interval_name}.vcf.gz.tbi"), emit: multisample_vcf
-    path "${batch_id}.${interval_name}.{denovo,missing}.vcf.gz", emit: qc
+    tuple path("${batch_id}.${interval_name}.dropped.vcf.gz"),
+        path("${batch_id}.${interval_name}.missing.tsv"), emit: qc
 
     script:
     // By default GenotypeGVCFs drops a site whose QUAL is below the call-confidence threshold (30).
@@ -45,31 +46,64 @@ process GENOTYPE_GVCFS_FORCED {
         ${force_args} \\
         -O raw.vcf.gz
 
-    # HaplotypeCaller also reports what it assembles itself, and GenotypeGVCFs trims given alleles
-    # without support. Keep exactly the given alleles (split to biallelic records, as the final
-    # output is); everything else goes to a side file.
-    bcftools norm -m -any -Oz -o raw.split.vcf.gz raw.vcf.gz
-    bcftools index -t raw.split.vcf.gz
-    bcftools norm -m -any -Oz -o sites.split.vcf.gz ${sites_vcf}
-    bcftools index -t sites.split.vcf.gz
+    # GenotypeGVCFs also reports what HaplotypeCaller assembled by itself and, with forced output, given
+    # sites where no alt survived (ALT '.', or only '*'). Records stay whole (a multiallelic record can
+    # not be rebuilt from its split lines without losing AD/PL):
+    #   kept     records at a given (CHROM, POS, REF) with at least one real alt allele, annotated
+    #            with INFO/GIVEN (Number=A): 1 if the allele is one of the existing calls, 0 if only GATK reports it
+    #   dropped  every other record
+    #   missing  given alleles that no kept record carries
+    bcftools norm -m -any ${sites_vcf} | bcftools query -f '%CHROM\\t%POS\\t%REF\\t%ALT\\n' > given_alleles.tsv
+    cut -f1-3 given_alleles.tsv | sort -u > given_loci.tsv
 
-    bcftools isec -c none -n=2 -w1 -Oz -o ${batch_id}.${interval_name}.vcf.gz raw.split.vcf.gz sites.split.vcf.gz
-    bcftools isec -c none -C -w1 -Oz -o ${batch_id}.${interval_name}.denovo.vcf.gz raw.split.vcf.gz sites.split.vcf.gz
-    bcftools isec -c none -C -w1 -Oz -o ${batch_id}.${interval_name}.missing.vcf.gz sites.split.vcf.gz raw.split.vcf.gz
+    bcftools view -h raw.vcf.gz > raw.header
+    awk '/^#CHROM/ {print "##INFO=<ID=GIVEN,Number=A,Type=Integer,Description=\\"1 if the allele is one of the existing calls, 0 if only GATK reports it\\">"} {print}' raw.header > kept.vcf
+    cp raw.header dropped.vcf
+
+    bcftools view -H raw.vcf.gz | awk -F'\\t' -v OFS='\\t' '
+        NR == FNR            { locus[\$1 FS \$2 FS \$3] = 1; next }
+        FILENAME == ARGV[2]  { given[\$1 FS \$2 FS \$3 FS \$4] = 1; next }
+        {
+            n = split(\$5, alt, ","); real = 0; flags = ""
+            for (i = 1; i <= n; i++) {
+                if (alt[i] != "*" && alt[i] != ".") real = 1
+                g = ((\$1 FS \$2 FS \$4 FS alt[i]) in given) ? 1 : 0
+                flags = flags (i > 1 ? "," : "") g
+            }
+            if (((\$1 FS \$2 FS \$4) in locus) && real) {
+                \$8 = (\$8 == "." ? "" : \$8 ";") "GIVEN=" flags
+                print > "kept.body"
+                kept++
+                for (i = 1; i <= n; i++) {
+                    k = \$1 FS \$2 FS \$4 FS alt[i]
+                    if (k in given) found[k] = 1; else extra++
+                }
+            }
+            else { print > "dropped.body"; dropped++ }
+        }
+        END {
+            for (k in given) if (!(k in found)) print k > "missing.tsv"
+            ng = 0; nf = 0
+            for (k in given) ng++
+            for (k in found) nf++
+            printf "Given alleles: %d; genotyped: %d; not emitted by GATK: %d; extra alleles at given positions: %d; records dropped: %d\\n", ng, nf, ng - nf, extra, dropped > "/dev/stderr"
+        }' given_loci.tsv given_alleles.tsv -
+
+    touch kept.body dropped.body missing.tsv
+    cat kept.body >> kept.vcf
+    cat dropped.body >> dropped.vcf
+    bcftools view -Oz -o ${batch_id}.${interval_name}.vcf.gz kept.vcf
     bcftools index -t ${batch_id}.${interval_name}.vcf.gz
-
-    n_given=\$(bcftools view -H sites.split.vcf.gz | wc -l)
-    n_kept=\$(bcftools view -H ${batch_id}.${interval_name}.vcf.gz | wc -l)
-    n_denovo=\$(bcftools view -H ${batch_id}.${interval_name}.denovo.vcf.gz | wc -l)
-    echo "Given alleles: \$n_given; genotyped and kept: \$n_kept; not emitted by GATK: \$((n_given - n_kept)); other alleles dropped: \$n_denovo." >&2
+    bcftools view -Oz -o ${batch_id}.${interval_name}.dropped.vcf.gz dropped.vcf
+    sort missing.tsv > ${batch_id}.${interval_name}.missing.tsv
     """
 
     stub:
     """
     touch ${batch_id}.${interval_name}.vcf.gz
     touch ${batch_id}.${interval_name}.vcf.gz.tbi
-    touch ${batch_id}.${interval_name}.denovo.vcf.gz
-    touch ${batch_id}.${interval_name}.missing.vcf.gz
+    touch ${batch_id}.${interval_name}.dropped.vcf.gz
+    touch ${batch_id}.${interval_name}.missing.tsv
     """
 
 }

@@ -11,6 +11,7 @@ include { validate_bams }            from "./subworkflows/validate_bams/main"
 include { force_call }               from "./subworkflows/force_call/main"
 include { genotype_likelihoods }     from "./subworkflows/genotype_likelihoods/main"
 include { gatk_force_call }          from "./subworkflows/gatk_force_call/main"
+include { FILTER_GIVEN }             from "./subworkflows/gatk_force_call/modules/filter_given.nf"
 
 
 //
@@ -49,6 +50,7 @@ if (params.help) {
     FORCECALL ENTRY (-entry forcecall): genotype pre-existing PASS calls in every clone BAM
         --existing_calls         VCF(s) of existing calls (file, glob or directory; one per clone, e.g. '/path/*.flag.vcf.gz')
         --existing_calls_filter  FILTER value(s) to keep (default: ${params.existing_calls_filter})
+        --existing_calls_build   grch37 or grch38 (default: aligned_to); grch37 calls on grch38 BAMs are lifted as sites
         --min_callers            Keep sites passing in at least N call sets (default: ${params.min_callers})
         --min_mq / --min_bq      Pileup mapping / base quality thresholds (default: ${params.min_mq} / ${params.min_bq})
         --genotyper              'pileup' (SNVs; pileup counts + own likelihoods) or 'gatk' (HaplotypeCaller --alleles; indels) (default: ${params.genotyper})
@@ -162,11 +164,26 @@ workflow forcecall {
     if (params.genotyper == 'pileup' && params.variant_types != 'snps')
         error "Error: genotyper 'pileup' only supports SNVs (--variant_types snps); use --genotyper gatk for indels."
 
+    // Build of the existing calls. Same as the BAMs by default; GRCh37 calls with GRCh38 BAMs are lifted
+    // as sites, before genotyping (the genotypes are never lifted)
+    def calls_build = params.existing_calls_build ?: params.aligned_to
+    def lift_sites  = calls_build != params.aligned_to
+    if (lift_sites) {
+        if (!(calls_build == 'grch37' && params.aligned_to == 'grch38'))
+            error "Error: --existing_calls_build '${calls_build}' with --aligned_to '${params.aligned_to}' is not supported (only grch37 calls on grch38 BAMs)."
+        if (!params.grch37 || !params.chain)
+            error "Error: lifting the sites of GRCh37 calls needs --grch37 and --chain."
+        if (!file("${params.grch37}.fai").exists())
+            error "Error: ${params.grch37}.fai not found (samtools faidx)."
+    }
+
     // Reference index, scatter intervals, BAM sort check
     prep_resources(input_bam_ch)
 
     // Union of PASS alleles of the existing calls (one record per position), split by scatter interval
-    build_sites(existing_calls_ch, prep_resources.out.interval_ch, prep_resources.out.ref_ch)
+    ref_ch       = prep_resources.out.ref_ch.map { ref, fai, dict -> tuple(ref, fai) }
+    calls_ref_ch = lift_sites ? Channel.value(tuple(file(params.grch37), file("${params.grch37}.fai"))) : ref_ch
+    build_sites(existing_calls_ch, prep_resources.out.interval_ch, calls_ref_ch, ref_ch, lift_sites)
 
     // Index the BAMs and keep those compatible with the reference
     validate_bams(prep_resources.out.sorted_bam_ch, prep_resources.out.ref_ch)
@@ -198,6 +215,10 @@ workflow forcecall {
 
     // Merge scatters + split multiallelic (liftover GRCh37→GRCh38 only if needed)
     process_vcf(multisample_vcf)
+
+    // gatk: the split VCF also has the alleles GATK reports at the given positions; keep the given ones
+    if (params.genotyper == 'gatk')
+        FILTER_GIVEN(process_vcf.out.final_vcf)
 
 }
 

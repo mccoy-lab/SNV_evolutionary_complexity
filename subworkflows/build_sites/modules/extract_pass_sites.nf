@@ -11,7 +11,7 @@ process EXTRACT_PASS_SITES {
 
     input:
     tuple val(call_name), path(vcf)
-    tuple path(ref), path(fai), path(dict)
+    tuple path(ref), path(fai)
 
     output:
     path("${call_name}.pass_sites.tsv"), emit: sites_tsv

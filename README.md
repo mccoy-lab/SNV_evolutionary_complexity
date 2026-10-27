@@ -60,7 +60,7 @@ Clone names: the BAM file name without `.bam`.
 Design notes: [docs/forcecall_plan.md](docs/forcecall_plan.md).
 
 1. **`prep_resources`** and **`validate_bams`**: as above (reference index, scatter intervals, sort check, BAM/reference contig check).
-2. **`build_sites`**: from the existing calls (one VCF per clone), keep the records with `FILTER == existing_calls_filter` (default `PASS`), split multiallelics, left-align and trim against the reference (`bcftools norm -f`; records whose REF does not match the reference are dropped, so a wrong genome build gives an empty list and a clear error), keep `variant_types` (default SNVs). The union over all VCFs is written as one record per position (`CHROM, POS, REF`; all ALT alleles; `INFO/NCALLERS` = number of VCFs carrying each allele) and split by scatter interval. Intervals without sites are not run.
+2. **`build_sites`**: from the existing calls (one VCF per clone), keep the records with `FILTER == existing_calls_filter` (default `PASS`), split multiallelics, left-align and trim against the reference (`bcftools norm -f`; records whose REF does not match the reference are dropped, so a wrong genome build gives an empty list and a clear error), keep `variant_types` (default SNVs). If the calls are in GRCh37 and the BAMs in GRCh38 (`--existing_calls_build grch37 --aligned_to grch38`), the union is lifted to GRCh38 as sites before genotyping (`LIFT_SITES`, `bcftools +liftover`): the genotypes are never lifted. Where the two references differ at a site, the GRCh38 base becomes the REF and the GRCh37 reference base an ALT, so the record is multiallelic and every allele, the new reference included, is counted or genotyped. Such sites are listed in `sites/ref_flips.tsv` with their source alleles (the called allele is the second source allele); sites that do not lift are in `sites/lift_reject.vcf.gz`. The union over all VCFs is written as one record per position (`CHROM, POS, REF`; all ALT alleles; `INFO/NCALLERS` = number of VCFs carrying each allele) and split by scatter interval. Intervals without sites are not run.
 3. **Genotyping**, by `--genotyper`:
 
    | | `pileup` (default) | `gatk` |
@@ -74,7 +74,7 @@ Design notes: [docs/forcecall_plan.md](docs/forcecall_plan.md).
 
    `gatk` is the force-call pass of the discovery workflow, fed with the existing calls instead of a discovery pass. `GENOTYPE_GVCFS_FORCED` passes the sites to `GenotypeGVCFs --force-output-intervals`: by default GATK drops a site whose QUAL is below the call confidence (30), which would silently remove weak given alleles.
 
-   The output is restricted to the given alleles. HaplotypeCaller also reports what it assembles itself (SNVs, indels, `*` alleles) and GenotypeGVCFs trims given alleles that no clone supports (the site then has `ALT=.`); `GENOTYPE_GVCFS_FORCED` splits the records to biallelic and keeps exactly the given (CHROM, POS, REF, ALT) with `bcftools isec -c none`. Two side files per interval go to `<output>/<individual>/gatk_forced/`: `*.denovo.vcf.gz` (records dropped because they are not a given allele) and `*.missing.vcf.gz` (given alleles GATK did not emit), and the task log prints the counts. Use the discovery workflow when the aim is what GATK finds, and `forcecall` when the aim is the genotypes of the given alleles.
+   The unsplit VCF keeps GATK's records whole, as the discovery workflow does (a multiallelic record cannot be rebuilt from its split lines without losing `AD` and `PL`). `GENOTYPE_GVCFS_FORCED` keeps the records at a given (CHROM, POS, REF) that have at least one real alt allele and adds `INFO/GIVEN` (Number=A): 1 for an allele of the existing calls, 0 for an allele that only GATK reports there. Dropped: every record at another position (HaplotypeCaller also reports what it assembles itself), and sites where no alt survived genotyping (`ALT=.`, or only `*`; GenotypeGVCFs trims given alleles that no clone supports, and `+liftover` hangs on a lone `*`). Per interval, `<output>/<individual>/gatk_forced/` has `*.dropped.vcf.gz` (the dropped records) and `*.missing.tsv` (given alleles GATK did not emit); the task log prints the counts. After the split, `<individual>.grch38.split.vcf.gz` has every allele of the kept records and `<individual>.grch38.split.given.vcf.gz` only those with `GIVEN=1`. Use the discovery workflow when the aim is what GATK finds, and `forcecall` for the genotypes of the given alleles.
 4. **`process_vcf`**: as above.
 
 Clone names: the BAM file name up to the first `.` (`PD37580a_lo0002.sample.dupmarked.bam` gives `PD37580a_lo0002`). This differs from the discovery entry, which uses the whole name without `.bam`. The existing calls are not matched to BAMs by name: the union of sites is genotyped in every BAM.
@@ -105,7 +105,7 @@ Defaults are in `nextflow.config`; runtime values go in a `-params-file` JSON (`
 | `--individual` | Donor identifier (output sub-folder and file prefix) |
 | `--output_folder` | Output directory (required) |
 | `--grch37` / `--grch38` | Reference FASTA(s); `.fai`/`.dict` are built by `prep_resources` if missing |
-| `--aligned_to` | `grch37` or `grch38`: which reference the BAMs (and the existing calls) are aligned to |
+| `--aligned_to` | `grch37` or `grch38`: which reference the BAMs are aligned to (and, unless `--existing_calls_build` says otherwise, the existing calls) |
 | `--chain` | hg19 to hg38 chain, required if `--aligned_to grch37` (liftover to GRCh38 at the end) |
 | `--scatter_count` | Number of genomic scatter intervals (default 100; about 20 is enough for forcecall) |
 
@@ -121,6 +121,7 @@ Defaults are in `nextflow.config`; runtime values go in a `-params-file` JSON (`
 |---|---|---|
 | `--existing_calls` | | File, glob or directory of VCFs, **one per clone** (e.g. `'/path/*.caveman_c.flag.vcf.gz'`; the pattern must select one VCF per clone, or `NCALLERS` is inflated). A directory is read as `<dir>/*.vcf.gz` |
 | `--existing_calls_filter` | `PASS` | FILTER value(s) to keep |
+| `--existing_calls_build` | `--aligned_to` | `grch37` with `--aligned_to grch38` lifts the sites before genotyping (needs `--grch37`, its `.fai`, `--grch38`, `--chain`) |
 | `--variant_types` | `snps` | `bcftools -v` types to genotype; `snps,indels` needs `--genotyper gatk` |
 | `--min_callers` | 1 | Keep alleles passing in at least N VCFs |
 | `--genotyper` | `pileup` | `pileup` or `gatk` |
@@ -142,7 +143,10 @@ Everything is under `${output_folder}/${individual}/`.
 | `<individual>.grch38.split.vcf.gz` (+ `.tbi`) | discovery, forcecall | **Main result.** Multisample VCF, biallelic records, one column per clone |
 | `<individual>.grch38.vcf.gz` (+ `.tbi`) | discovery, forcecall | The concatenated VCF before the split (multiallelic records in forcecall) |
 | `liftover/` | discovery, forcecall | Per-interval liftover outputs, including the reject VCFs; only if `--aligned_to grch37` |
-| `sites/sites.vcf.gz`, `sites/sites.tsv` | forcecall | The union site list: `CHROM POS REF ALT NCALLERS` |
+| `sites/sites.vcf.gz`, `sites/sites.tsv` | forcecall | The union site list, in the build of the BAMs: `CHROM POS REF ALT NCALLERS` |
+| `sites/ref_flips.tsv`, `sites/lift_reject.vcf.gz` | forcecall, lifted sites | Sites whose reference base differs between the builds; sites that did not lift |
+| `gatk_forced/` | forcecall, `gatk` | Per interval: dropped records and given alleles GATK did not emit |
+| `<individual>.grch38.split.given.vcf.gz` | forcecall, `gatk` | The split VCF restricted to the given alleles (`INFO/GIVEN=1`) |
 
 The final file is named `.grch38.split.vcf.gz` even when `--aligned_to grch37` and no liftover ran.
 
