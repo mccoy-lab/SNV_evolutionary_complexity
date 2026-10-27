@@ -20,6 +20,9 @@ process LIFTOVER_VCFS {
         path("${interval_name}.grch38.vcf.gz.tbi"), emit: lifted_vcf
 
     script:
+    // Forced output (forcecall, genotyper=gatk) also emits sites where no alt survived genotyping:
+    // GATK then writes MLEAC/MLEAF (Number=A) with one value for zero ALT alleles, which +liftover rejects.
+    def drop_tags = params.genotyper == 'gatk' ? "--drop-tags INFO/MLEAC,INFO/MLEAF" : ""
     """
     bcftools +liftover --no-version -Ou ${vcf} -- \\
         -s ${params.grch37} \\
@@ -27,6 +30,7 @@ process LIFTOVER_VCFS {
         -c ${params.chain} \\
         --reject ${interval_name}.reject.vcf.gz \\
         --reject-type z \\
+        ${drop_tags} \\
         --write-src | \\
     bcftools sort -O z -o ${interval_name}.grch38.vcf.gz
     bcftools index --tbi ${interval_name}.grch38.vcf.gz
