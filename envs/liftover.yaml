@@ -1,6 +1,7 @@
-name: liftover
+name: nf_liftover
 channels:
+  - conda-forge
   - bioconda
+  - nodefaults
 dependencies:
   - bcftools-liftover-plugin
-
