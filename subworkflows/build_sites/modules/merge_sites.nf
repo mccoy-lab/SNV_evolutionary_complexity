@@ -6,7 +6,7 @@ nextflow.enable.dsl = 2
 
 process MERGE_SITES {
 
-    label 'forcecall'
+    label 'gatk'
 
     input:
     path(site_tsvs)

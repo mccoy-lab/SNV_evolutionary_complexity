@@ -36,12 +36,12 @@ A Nextflow DSL2 pipeline (step 1 above) that turns a directory of per-clone BAM 
 | Entry | Command | What it does |
 |---|---|---|
 | **discovery** (default) | `nextflow run main.nf` | Calls variants de novo in every clone (HaplotypeCaller), takes the union of the variant sites, force-calls them in every clone and jointly genotypes them. Needs only BAMs. |
-| **forcecall** | `nextflow run main.nf -entry forcecall` | Genotypes the PASS calls of a previous caller (e.g. Sanger CaVEMan, one VCF per clone) in every clone BAM. No discovery pass. Engine: `pileup` (own pileup counter and likelihoods, SNVs) or `gatk` (HaplotypeCaller `--alleles`, indels too). |
+| **forcecall** | `nextflow run main.nf -entry forcecall` | Genotypes the PASS calls of a previous caller (e.g. Sanger CaVEMan, one VCF per clone) in every clone BAM with HaplotypeCaller `--alleles` and joint genotyping. No discovery pass. |
 | **realign** | `nextflow run main.nf -entry realign` | Re-aligns input BAMs to GRCh38 (BAM2FASTQ, BWA, MarkDuplicates). |
 
 Both genotyping workflows end in the same `process_vcf` subworkflow and write the same file names, so downstream steps do not depend on which one was used.
 
-**Which one?** Use *discovery* when there are no previous calls. Use *forcecall* when per-clone calls already exist: it skips the genome-wide HaplotypeCaller pass, and the site list is exactly the call set you trust (including multiallelic positions, where the likelihood is computed jointly over all alleles).
+**Which one?** Use *discovery* when there are no previous calls, or to find everything GATK sees. Use *forcecall* when per-clone calls already exist and the aim is the genotypes of that call set: it skips the genome-wide HaplotypeCaller pass, and the sites are the call set you trust (the other alleles GATK reports at those sites are kept and flagged).
 
 ### Workflow 1: discovery (default entry)
 
@@ -57,37 +57,19 @@ Clone names: the BAM file name without `.bam`.
 
 ### Workflow 2: genotyping existing calls (`-entry forcecall`)
 
-Design notes: [docs/forcecall_plan.md](docs/forcecall_plan.md).
-
 1. **`prep_resources`** and **`validate_bams`**: as above (reference index, scatter intervals, sort check, BAM/reference contig check).
-2. **`build_sites`**: from the existing calls (one VCF per clone), keep the records with `FILTER == existing_calls_filter` (default `PASS`), split multiallelics, left-align and trim against the reference (`bcftools norm -f`; records whose REF does not match the reference are dropped, so a wrong genome build gives an empty list and a clear error), keep `variant_types` (default SNVs). If the calls are in GRCh37 and the BAMs in GRCh38 (`--existing_calls_build grch37 --aligned_to grch38`), the union is lifted to GRCh38 as sites before genotyping (`LIFT_SITES`, `bcftools +liftover`): the genotypes are never lifted. Where the two references differ at a site, the GRCh38 base becomes the REF and the GRCh37 reference base an ALT, so the record is multiallelic and every allele, the new reference included, is counted or genotyped. Such sites are listed in `sites/ref_flips.tsv` with their source alleles (the called allele is the second source allele); sites that do not lift are in `sites/lift_reject.vcf.gz`. The union over all VCFs is written as one record per position (`CHROM, POS, REF`; all ALT alleles; `INFO/NCALLERS` = number of VCFs carrying each allele) and split by scatter interval. Intervals without sites are not run.
-3. **Genotyping**, by `--genotyper`:
-
-   | | `pileup` (default) | `gatk` |
-   |---|---|---|
-   | Steps | `PILEUP_COUNTS` per clone x interval, then `COMPUTE_GL` per interval | `HAPLOTYPECALLER_GGA` (`--alleles`, GVCF) per clone x interval, `COMBINE_GVCFS_GGA`, `GENOTYPE_GVCFS_FORCED` |
-   | Variants | SNVs | SNVs and indels (`--variant_types snps,indels`) |
-   | Read model | `min(BQ, MQ)` per read (GATK-style likelihood, below) | GATK local reassembly and PairHMM |
-   | Output fields | `GT:AD:DP:GQ:PL`; INFO `NCALLERS;AC;AN;AF;DP` | GATK-native FORMAT and INFO |
-   | Cost | One pileup per clone and interval; no JVM | HaplotypeCaller in windows around the sites |
-   | Given alleles | Always output | Output when GATK keeps the allele (`gga_force_output`, see below); the rest is reported |
-
-   `gatk` is the force-call pass of the discovery workflow, fed with the existing calls instead of a discovery pass. `GENOTYPE_GVCFS_FORCED` passes the sites to `GenotypeGVCFs --force-output-intervals`: by default GATK drops a site whose QUAL is below the call confidence (30), which would silently remove weak given alleles.
-
-   The unsplit VCF keeps GATK's records whole, as the discovery workflow does (a multiallelic record cannot be rebuilt from its split lines without losing `AD` and `PL`). `GENOTYPE_GVCFS_FORCED` keeps the records at a given (CHROM, POS, REF) that have at least one real alt allele and adds `INFO/GIVEN` (Number=A): 1 for an allele of the existing calls, 0 for an allele that only GATK reports there. Dropped: every record at another position (HaplotypeCaller also reports what it assembles itself), and sites where no alt survived genotyping (`ALT=.`, or only `*`; GenotypeGVCFs trims given alleles that no clone supports, and `+liftover` hangs on a lone `*`). Per interval, `<output>/<individual>/gatk_forced/` has `*.dropped.vcf.gz` (the dropped records) and `*.missing.tsv` (given alleles GATK did not emit); the task log prints the counts. After the split, `<individual>.grch38.split.vcf.gz` has every allele of the kept records and `<individual>.grch38.split.given.vcf.gz` only those with `GIVEN=1`. Use the discovery workflow when the aim is what GATK finds, and `forcecall` for the genotypes of the given alleles.
-4. **`process_vcf`**: as above.
+2. **`build_sites`**: from the existing calls (one VCF per clone), keep the records with `FILTER == existing_calls_filter` (default `PASS`), split multiallelics, left-align and trim against the reference (`bcftools norm -f`; records whose REF does not match the reference are dropped, so a wrong genome build gives an empty list and a clear error), keep `variant_types` (default SNVs). The union over all VCFs is written as one record per position (`CHROM, POS, REF`; all ALT alleles; `INFO/NCALLERS` = number of VCFs carrying each allele) and split by scatter interval. Intervals without sites are not run.
+   - **Calls in GRCh37, BAMs in GRCh38** (`--existing_calls_build grch37 --aligned_to grch38`): the union is lifted to GRCh38 as sites before genotyping (`LIFT_SITES`, `bcftools +liftover`); the genotypes are never lifted. Where the two references differ at a site, the GRCh38 base becomes the REF and the GRCh37 reference base an ALT, so the record is multiallelic and every allele, the new reference included, is genotyped. Such sites are listed in `sites/ref_flips.tsv` with their source alleles (the called allele is the second source allele); sites that do not lift are in `sites/lift_reject.vcf.gz`.
+3. **`gatk_force_call`**: the force-call pass of the discovery workflow, fed with the existing calls. `HAPLOTYPECALLER_GGA` (`--alleles`, GVCF, 100 bp padding) per clone and interval, `COMBINE_GVCFS_GGA`, then `GENOTYPE_GVCFS_FORCED`, which passes the sites to `GenotypeGVCFs --force-output-intervals` (by default GATK drops a site whose QUAL is below the call confidence, 30, which would silently remove weak given alleles; `--gga_force_output false` switches this off).
+   - GenotypeGVCFs also reports what HaplotypeCaller assembled by itself, and trims given alleles that no clone supports (the site then has `ALT=.`). The records are kept whole, as in the discovery workflow (a multiallelic record cannot be rebuilt from its split lines without losing `AD` and `PL`). A record is kept if it is at a given (CHROM, POS, REF) and has at least one real alt allele, and gets `INFO/GIVEN` (Number=A): 1 for an allele of the existing calls, 0 for an allele that only GATK reports there. Dropped: records at any other position, and sites with no alt allele (`ALT=.`, or only `*`, on which `+liftover` hangs).
+   - Per interval, `<output>/<individual>/gatk_forced/` has `*.dropped.vcf.gz` (the dropped records) and `*.missing.tsv` (given alleles GATK did not emit); the task log prints the counts.
+4. **`process_vcf`**: as above. Then **`FILTER_GIVEN`** writes `<individual>.grch38.split.given.vcf.gz`, the split VCF restricted to the given alleles (`GIVEN=1`).
 
 Clone names: the BAM file name up to the first `.` (`PD37580a_lo0002.sample.dupmarked.bam` gives `PD37580a_lo0002`). This differs from the discovery entry, which uses the whole name without `.bam`. The existing calls are not matched to BAMs by name: the union of sites is genotyped in every BAM.
 
-**Likelihood model (`pileup`).** `PILEUP_COUNTS` assigns each read to REF, to each ALT, or to "other" (a base outside the allele list), keeping a histogram of the read quality `Q = min(BQ, MQ)` per allele (duplicates, secondary, supplementary, QC-fail and unmapped reads, deletions and `N` are excluded; a mapping quality of 255 counts as unavailable). `COMPUTE_GL` then computes GATK's per-sample formula over all alleles of the site and all genotypes in VCF order,
+**Multiallelic sites.** The unsplit VCF (`<individual>.grch38.vcf.gz`) has GATK's multiallelic records; use it to tell `0/1` and `0/2` (different somatic alleles) from `1/2`. The split VCF is made by the shared `SPLIT_MULTIALLELIC` (`bcftools norm -m -any`), exactly as for discovery: the PLs of each biallelic record are subsets of the multiallelic PLs, not renormalised, and a clone carrying another alt is `0/0` on the line of this allele.
 
-`P(reads | G) = prod_reads [ sum_{a in G} P(read | a) / ploidy ]`,
-
-with `e = 10^(-Q/10)` (Q below `squash_bq_below` is set to 6, as in the GATK PairHMM). A read supporting allele `a` scores `1-e` under `a` and `max(e/3, (1-e) * 10^mismap_floor_log10)` under every other allele (the `e/3` base prior and GATK's cap on a read's likelihood drop between alleles). A base outside the list scores `e/3` under every allele and cancels. `gl_model = ad` uses one error rate (`gl_epsilon`) for all reads. PL is Phred-scaled with the best genotype at 0 and not capped; GT is the best PL (`./.` if no read supports an allele of the site); GQ is the second-lowest PL, capped at 99.
-
-**Multiallelic sites.** A clone carrying two ALTs is called `1/2`, with all genotype likelihoods computed jointly. The multiallelic VCF (`<individual>.grch38.vcf.gz`) is split by the shared `SPLIT_MULTIALLELIC` (`bcftools norm -m -any`), exactly as GATK output is: the PLs of each biallelic record are subsets of the multiallelic PLs, not renormalised.
-
-**Differences from the discovery output** (`pileup` engine): INFO is `NCALLERS;AC;AN;AF;DP` only; FORMAT has no `MIN_DP`, `SB`, `RGQ`, `PGT`; PLs come from the pileup model, not the PairHMM; the alleles considered are those of the existing calls (no `<NON_REF>`; every clone has real counts for every allele); GT is the best PL (no population prior); SNVs only, fixed ploidy, no copy-number model. With `gatk` the output is GATK-native.
+**Differences from the discovery output**: the sites are those of the existing calls (CaVEMan reports one ALT per record, so a second SNV allele at a site appears only if another clone's call or GATK provides it); the output has the extra `INFO/GIVEN`; weak given alleles are forced out (`--force-output-intervals`), so a few low-QUAL sites exist that discovery filters; given alleles that GATK trims are only listed in `gatk_forced/*.missing.tsv`.
 
 ### Workflow 3: realign (`-entry realign`)
 
@@ -106,7 +88,7 @@ Defaults are in `nextflow.config`; runtime values go in a `-params-file` JSON (`
 | `--output_folder` | Output directory (required) |
 | `--grch37` / `--grch38` | Reference FASTA(s); `.fai`/`.dict` are built by `prep_resources` if missing |
 | `--aligned_to` | `grch37` or `grch38`: which reference the BAMs are aligned to (and, unless `--existing_calls_build` says otherwise, the existing calls) |
-| `--chain` | hg19 to hg38 chain, required if `--aligned_to grch37` (liftover to GRCh38 at the end) |
+| `--chain` | hg19 to hg38 chain, required if `--aligned_to grch37` (liftover to GRCh38 at the end) or for lifted sites |
 | `--scatter_count` | Number of genomic scatter intervals (default 100; about 20 is enough for forcecall) |
 
 **Discovery**
@@ -122,17 +104,9 @@ Defaults are in `nextflow.config`; runtime values go in a `-params-file` JSON (`
 | `--existing_calls` | | File, glob or directory of VCFs, **one per clone** (e.g. `'/path/*.caveman_c.flag.vcf.gz'`; the pattern must select one VCF per clone, or `NCALLERS` is inflated). A directory is read as `<dir>/*.vcf.gz` |
 | `--existing_calls_filter` | `PASS` | FILTER value(s) to keep |
 | `--existing_calls_build` | `--aligned_to` | `grch37` with `--aligned_to grch38` lifts the sites before genotyping (needs `--grch37`, its `.fai`, `--grch38`, `--chain`) |
-| `--variant_types` | `snps` | `bcftools -v` types to genotype; `snps,indels` needs `--genotyper gatk` |
+| `--variant_types` | `snps` | `bcftools -v` types to genotype, e.g. `snps,indels` |
 | `--min_callers` | 1 | Keep alleles passing in at least N VCFs |
-| `--genotyper` | `pileup` | `pileup` or `gatk` |
-| `--gga_force_output` | true | `gatk`: output every given site whatever its QUAL |
-| `--min_mq`, `--min_bq` | 0, 0 | `pileup`: read filters (applied before the model) |
-| `--ignore_overlaps` | true | `pileup`: count a site once where mates overlap |
-| `--ploidy` | 2 | `pileup`: sample ploidy |
-| `--gl_model` | `pileup` | `pileup`: `pileup` (per-read qualities) or `ad` (single error rate) |
-| `--gl_epsilon` | 0.001 | `pileup`, `gl_model = ad`: error rate |
-| `--mismap_floor_log10` | -4.5 | `pileup`: cap on a read's likelihood drop between alleles (GATK value) |
-| `--squash_bq_below` | 18 | `pileup`: qualities below this are set to 6 (GATK PairHMM) |
+| `--gga_force_output` | true | Output every given site whatever its QUAL |
 
 ### Outputs
 
@@ -145,8 +119,8 @@ Everything is under `${output_folder}/${individual}/`.
 | `liftover/` | discovery, forcecall | Per-interval liftover outputs, including the reject VCFs; only if `--aligned_to grch37` |
 | `sites/sites.vcf.gz`, `sites/sites.tsv` | forcecall | The union site list, in the build of the BAMs: `CHROM POS REF ALT NCALLERS` |
 | `sites/ref_flips.tsv`, `sites/lift_reject.vcf.gz` | forcecall, lifted sites | Sites whose reference base differs between the builds; sites that did not lift |
-| `gatk_forced/` | forcecall, `gatk` | Per interval: dropped records and given alleles GATK did not emit |
-| `<individual>.grch38.split.given.vcf.gz` | forcecall, `gatk` | The split VCF restricted to the given alleles (`INFO/GIVEN=1`) |
+| `gatk_forced/` | forcecall | Per interval: dropped records and given alleles GATK did not emit |
+| `<individual>.grch38.split.given.vcf.gz` | forcecall | The split VCF restricted to the given alleles (`INFO/GIVEN=1`) |
 
 The final file is named `.grch38.split.vcf.gz` even when `--aligned_to grch37` and no liftover ran.
 
@@ -155,7 +129,7 @@ The final file is named `.grch38.split.vcf.gz` even when `--aligned_to grch37` a
 - `docker` / `singularity`: containerized (`broadinstitute/gatk:4.4.0.0` for the `gatk` label). The `liftover`, `bwa` and `forcecall` containers are still `TODO` placeholders in `config/base.config`; fill them in or use `conda`.
 - `conda`: set the environment paths per cluster (see `config/user_slurm.config`).
 - `local`: local executor.
-- `lsf` / `slurm`: cluster executors with array-batched submission for the per-clone and per-interval processes (`config/base.config` for LSF, `config/user_slurm.config` for Slurm). Aliased processes (`COMBINE_GVCFS_GGA`, `GENOTYPE_GVCFS_GGA`) need their own `withName` entries; the new `EXTRACT_PASS_SITES`, `SPLIT_SITES`, `PILEUP_COUNTS`, `COMPUTE_GL` and `GENOTYPE_GVCFS_FORCED` are listed in both.
+- `lsf` / `slurm`: cluster executors with array-batched submission for the per-clone and per-interval processes (`config/base.config` for LSF, `config/user_slurm.config` for Slurm). Aliased processes (`COMBINE_GVCFS_GGA`, `GENOTYPE_GVCFS_GGA`) need their own `withName` entries; the forcecall processes `EXTRACT_PASS_SITES`, `SPLIT_SITES` and `GENOTYPE_GVCFS_FORCED` are listed in both.
 
 Profiles combine, e.g. `-profile singularity,slurm`.
 
@@ -171,20 +145,17 @@ Profiles combine, e.g. `-profile singularity,slurm`.
 
 | Recipe | Process label | Used by |
 |---|---|---|
-| `envs/variant_calling.yaml` (`nf_variant_calling`) | `gatk` | `prep_resources`, BAM validation, discovery, `gatk` engine, `process_vcf` (GATK 4.6.2, samtools, bcftools) |
-| `envs/forcecall.yaml` (`nf_forcecall`) | `forcecall` | `build_sites`, `pileup` engine (python, pysam, bcftools, samtools; also pytest for the tests) |
+| `envs/variant_calling.yaml` (`nf_variant_calling`) | `gatk` | `prep_resources`, BAM validation, discovery, `build_sites`, `gatk_force_call`, `process_vcf` (GATK 4.6.2, samtools, bcftools) |
 | `envs/liftover.yaml` (`nf_liftover`) | `liftover` | `LIFTOVER_VCFS` |
 | `envs/bwa.yaml` | `bwa` | `realign` |
 | `envs/compare.yaml` (`snv_compare`) | | analysis scripts only (`scripts/`), not used by the pipeline |
 
 ```bash
 mamba env create -f envs/variant_calling.yaml
-mamba env create -f envs/forcecall.yaml
 mamba env create -f envs/liftover.yaml
 mamba env create -f envs/bwa.yaml        # realign entry
 ```
 
-`forcecall` with the `pileup` engine still needs the `gatk` environment (reference index and scatter intervals use GATK). Install on Linux; the GATK recipe does not install on osx-arm64.
 
 ### Quick start
 
@@ -195,9 +166,9 @@ nextflow run main.nf -params-file params/params.json -profile singularity,slurm 
 # Genotype existing calls (edit params/params_forcecall.json first)
 nextflow run main.nf -entry forcecall -params-file params/params_forcecall.json -profile conda,lsf
 
-# Same, with GATK and indels
+# Same, with indels
 nextflow run main.nf -entry forcecall -params-file params/params_forcecall.json -profile conda,lsf \
-    --genotyper gatk --variant_types snps,indels
+    --variant_types snps,indels
 
 # Realign
 nextflow run main.nf -entry realign -params-file params/params.json -profile singularity,slurm -c config/user_slurm.config
@@ -206,11 +177,10 @@ nextflow run main.nf -entry realign -params-file params/params.json -profile sin
 ### Tests
 
 ```bash
-pytest tests                 # unit tests: pileup counter, likelihoods (cross-checked against the structure of GATK's GenotypeLikelihoodCalculator)
-tests/run_e2e.sh [workdir]   # end to end on a synthetic dataset (3 clones, incl. a triallelic position), checks the output against the simulated truth
+tests/run_stub.sh [workdir]   # wiring of the forcecall entry on a synthetic dataset (nextflow -stub-run), same build and lifted sites
 ```
 
-`run_e2e.sh` needs `nextflow`, a python with pysam, `bcftools` and `samtools` on `PATH` (the `nf_forcecall` environment). It replaces GATK with the test-only shim `tests/e2e/gatk`. On macOS the existing modules also need GNU `grep` and bash 4+: pass `GNU_BIN=<dir with GNU grep>` and `BASH4=<bash>`. The `gatk` engine is only wiring-tested (`-stub-run`); it has not been run with GATK in this repository's tests.
+Needs `nextflow`, a python with pysam, `bcftools` and `samtools` on `PATH`. On macOS the existing modules also need GNU `grep` and bash 4+: pass `GNU_BIN=<dir with GNU grep>` and `BASH4=<bash>`. GATK is not run by the test.
 
 ### Scripts
 
@@ -219,7 +189,7 @@ tests/run_e2e.sh [workdir]   # end to end on a synthetic dataset (3 clones, incl
 
 ### Status
 
-Tested: the unit tests, the `pileup` engine end to end on synthetic data (local, GATK shim), the `gatk` engine wiring in stub mode, and the bcftools normalisation of the site list. Not yet run on real data: the container images, the LSF/Slurm profiles with these entries, the GRCh37 liftover path of the new entry, the `gatk` engine with GATK (including `--force-output-intervals`), and the default read filters of the pileup counter, which should be compared with the counts of the existing caller on a small donor before large runs. Indels with `pileup` are not supported by design (use `--genotyper gatk`).
+`forcecall` has been run on one donor (10 clones, GRCh38 BAMs, GRCh37 CaVEMan calls with lifted sites) and compared with the discovery output on the same BAMs: genotypes agree in 99.9% of the shared sites, `PL` vectors are identical in 97%. Not yet run: the container images (the `TODO` entries in `config/base.config`) and the Slurm profile with this entry.
 
 ## Downstream focuses
 

@@ -12,9 +12,5 @@
     "existing_calls_build": "grch37",
     "variant_types": "snps",
     "min_callers": 1,
-    "genotyper": "gatk",
-    "min_mq": 0,
-    "min_bq": 0,
-    "ploidy": 2,
-    "gl_model": "pileup"
+    "gga_force_output": true
 }

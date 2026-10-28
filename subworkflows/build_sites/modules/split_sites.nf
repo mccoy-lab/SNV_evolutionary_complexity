@@ -7,7 +7,7 @@ nextflow.enable.dsl = 2
 process SPLIT_SITES {
 
     tag "${interval_name}"
-    label 'forcecall'
+    label 'gatk'
 
     input:
     tuple val(interval_name), path(interval_file)

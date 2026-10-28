@@ -8,8 +8,6 @@ include { process_vcf }               from "./subworkflows/process_vcf/main"
 include { realign as realign_sub }   from "./subworkflows/realign/main"
 include { build_sites }              from "./subworkflows/build_sites/main"
 include { validate_bams }            from "./subworkflows/validate_bams/main"
-include { force_call }               from "./subworkflows/force_call/main"
-include { genotype_likelihoods }     from "./subworkflows/genotype_likelihoods/main"
 include { gatk_force_call }          from "./subworkflows/gatk_force_call/main"
 include { FILTER_GIVEN }             from "./subworkflows/gatk_force_call/modules/filter_given.nf"
 
@@ -52,11 +50,8 @@ if (params.help) {
         --existing_calls_filter  FILTER value(s) to keep (default: ${params.existing_calls_filter})
         --existing_calls_build   grch37 or grch38 (default: aligned_to); grch37 calls on grch38 BAMs are lifted as sites
         --min_callers            Keep sites passing in at least N call sets (default: ${params.min_callers})
-        --min_mq / --min_bq      Pileup mapping / base quality thresholds (default: ${params.min_mq} / ${params.min_bq})
-        --genotyper              'pileup' (SNVs; pileup counts + own likelihoods) or 'gatk' (HaplotypeCaller --alleles; indels) (default: ${params.genotyper})
         --variant_types          bcftools -v types to genotype, e.g. 'snps' or 'snps,indels' (default: ${params.variant_types})
-        --ploidy                 Sample ploidy, genotyper 'pileup' (default: ${params.ploidy})
-        --gl_model               Genotype likelihood model, genotyper 'pileup': 'pileup' (per-read) or 'ad' (default: ${params.gl_model})
+        --gga_force_output       Output every given site whatever its QUAL (default: ${params.gga_force_output})
 
     EXECUTION PROFILES (choose one):
         -profile docker        Use Docker containers
@@ -131,8 +126,8 @@ workflow {
 
 //----------------------------------------------------------------------------//
 // forcecall entry — genotype existing PASS calls in every clone BAM
-// (PASS sites of params.existing_calls → pileup counts per clone → genotype
-// likelihoods). Output: same VCF as the default workflow, no discovery step.
+// (PASS sites of params.existing_calls → HaplotypeCaller --alleles per clone →
+// joint genotyping). Output: same VCF as the default workflow, no discovery step.
 //----------------------------------------------------------------------------//
 
 workflow forcecall {
@@ -158,12 +153,6 @@ workflow forcecall {
     existing_calls_ch = Channel.fromPath(calls_pattern, checkIfExists: true)
         .map { vcf -> tuple(vcf.name.replaceAll(/\.vcf(\.gz)?$/, ''), vcf) }
 
-    // Genotyping engine
-    if (!(params.genotyper in ['pileup', 'gatk']))
-        error "Error: --genotyper must be 'pileup' or 'gatk', got '${params.genotyper}'."
-    if (params.genotyper == 'pileup' && params.variant_types != 'snps')
-        error "Error: genotyper 'pileup' only supports SNVs (--variant_types snps); use --genotyper gatk for indels."
-
     // Build of the existing calls. Same as the BAMs by default; GRCh37 calls with GRCh38 BAMs are lifted
     // as sites, before genotyping (the genotypes are never lifted)
     def calls_build = params.existing_calls_build ?: params.aligned_to
@@ -188,37 +177,19 @@ workflow forcecall {
     // Index the BAMs and keep those compatible with the reference
     validate_bams(prep_resources.out.sorted_bam_ch, prep_resources.out.ref_ch)
 
-    if (params.genotyper == 'pileup') {
-
-        // Pileup counts for every clone at every site → genotype likelihoods
-        force_call(validate_bams.out.validated_bam_ch, build_sites.out.interval_sites_ch)
-
-        genotype_likelihoods(
-            force_call.out.counts_ch,
-            build_sites.out.interval_sites_ch,
-            prep_resources.out.ref_ch
-        )
-        multisample_vcf = genotype_likelihoods.out.multisample_vcf
-
-    } else {
-
-        // HaplotypeCaller --alleles at the sites → joint genotyping (the force-call pass of the default workflow)
-        gatk_force_call(
-            validate_bams.out.validated_bam_ch,
-            build_sites.out.interval_sites_ch,
-            prep_resources.out.interval_ch,
-            prep_resources.out.ref_ch
-        )
-        multisample_vcf = gatk_force_call.out.multisample_vcf
-
-    }
+    // HaplotypeCaller --alleles at the sites → joint genotyping (the force-call pass of the default workflow)
+    gatk_force_call(
+        validate_bams.out.validated_bam_ch,
+        build_sites.out.interval_sites_ch,
+        prep_resources.out.interval_ch,
+        prep_resources.out.ref_ch
+    )
 
     // Merge scatters + split multiallelic (liftover GRCh37→GRCh38 only if needed)
-    process_vcf(multisample_vcf)
+    process_vcf(gatk_force_call.out.multisample_vcf)
 
-    // gatk: the split VCF also has the alleles GATK reports at the given positions; keep the given ones
-    if (params.genotyper == 'gatk')
-        FILTER_GIVEN(process_vcf.out.final_vcf)
+    // The split VCF also has the alleles GATK reports at the given positions; keep the given ones
+    FILTER_GIVEN(process_vcf.out.final_vcf)
 
 }
 

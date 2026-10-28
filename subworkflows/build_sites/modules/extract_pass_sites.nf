@@ -7,7 +7,7 @@ nextflow.enable.dsl = 2
 process EXTRACT_PASS_SITES {
 
     tag "${call_name}"
-    label 'forcecall'
+    label 'gatk'
 
     input:
     tuple val(call_name), path(vcf)

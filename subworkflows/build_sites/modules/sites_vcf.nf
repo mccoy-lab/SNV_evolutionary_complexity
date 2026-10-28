@@ -6,7 +6,7 @@ nextflow.enable.dsl = 2
 
 process SITES_VCF {
 
-    label 'forcecall'
+    label 'gatk'
     publishDir "${params.output_folder}/${params.individual}/sites", mode: 'copy'
 
     input:
