@@ -1,5 +1,6 @@
-
+results/
 .nextflow
 .nextflow.*
 work/
 trace.txt
+sandbox/
