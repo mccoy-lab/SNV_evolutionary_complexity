@@ -1,0 +1,94 @@
+# Both VCFs published by nf-scWGS-pp for each donor
+vcfs:
+  split:  "{vcf_dir}/{donor}/{donor}.grch38.split.vcf.gz"   # multiallelic records are split to multiple biallelic records
+  joint:  "{vcf_dir}/{donor}/{donor}.grch38.vcf.gz"         # multiallelic records
+
+output_dir: results
+
+# Contig names as they appear in the VCFs (GRCh38.d1.vd1 uses the chr prefix)
+contigs:
+  autosomes: [chr1, chr2, chr3, chr4, chr5, 
+              chr6, chr7, chr8, chr9, chr10, 
+              chr11, chr12, chr13, chr14, chr15, 
+              chr16, chr17, chr18, chr19, chr20, 
+              chr21, chr22]
+  x: chrX
+  y: chrY
+
+# Regions never used for QC/CNV signals (and later, never called)
+resources:
+  encode_blacklist_repo: "https://github.com/Boyle-Lab/Blacklist.git"
+  encode_blacklist_commit: "61a04d2c5e49341d76735d485c61f0d1177d08a8"
+  tgp_pon_url: "https://storage.googleapis.com/gatk-best-practices/somatic-hg38"
+ 
+
+# Dataset paths and libraries
+#   normals:           kept out of clone QC/CNV, retained for germline filtering
+#   exclude_libraries: removed entirely by prior evidence
+datasets:
+  shortTL:
+    vcf_dir: /projects/somatic_evolution/data/schratz_et_al_tert/vcf/total
+    donors:
+      st0:
+        sex: F
+        normals:
+          ST0_Tcell2_S2: bulk_tcell
+          ST0_WB_S1: bulk_blood
+          ST0_bulk_S1: bulk_tcell
+        exclude_libraries: {}
+      st1:
+        sex: M
+        normals:
+          ST1_Tcell2_S4: bulk_tcell
+          ST1_WB_S3: bulk_blood
+          ST1_bulk_S21: bulk_tcell
+        exclude_libraries: {}
+      st2:
+        sex: M
+        normals:
+          ST2_Tcell2_S6: bulk_tcell
+          ST2_WB_S5: bulk_blood
+          ST2_buccal2_S7: buccal
+          ST2_bulk_S33: bulk_tcell
+        exclude_libraries: {}
+      st3:
+        sex: M
+        normals:
+          ST3_Buccal1_S50: buccal
+          ST3_Buccal2_S91: buccal
+          ST3_Bulk1_S51: bulk_blood
+          ST3_Bulk2_S83: bulk_blood
+        exclude_libraries: {}
+      st4:
+        sex: M
+        normals:
+          ST4_Tcell2_S9: bulk_tcell
+          ST4_WB_S8: bulk_blood
+          ST4_bulk: bulk_tcell
+        exclude_libraries: {}
+      st5:
+        sex: M
+        normals:
+          ST5_Bulk1: bulk_blood
+          ST5_Bulk2: bulk_blood
+          ST5_Tcell1: bulk_tcell
+          ST5_Tcell2: bulk_tcell
+        exclude_libraries: {}
+  longTL:
+    vcf_dir: /projects/somatic_evolution/data/deboy_et_al_2023_pot1/vcfs
+    donors:
+      pot1A:
+        sex: M
+        normals:
+          POT1A_Bulk: bulk_blood
+        exclude_libraries: {}
+      pot1B:
+        sex: M
+        normals:
+          POT1Ba_Bulk: bulk_blood
+        exclude_libraries: {}
+      pot1C:
+        sex: F
+        normals:
+          POT1Cb_Bulk: bulk_blood
+        exclude_libraries: {}

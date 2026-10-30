@@ -26,25 +26,41 @@ pathlib.Path("logs/").mkdir(parents=True, exist_ok=True)
 
 #--- RULES ---#
 localrules:
-    all
+    all,
+    download_1kgp_pon,
+    clone_encode_blacklist
 
 rule all:
     input:
-        "resources/mask.bed",
-        "results/rsimpop_installed.txt",
-        expand("results/scm/compare/n{n}_t{t}_v{viol_mult}_d{depth}_r{rep}.tsv",
-               n=SAMPLE_SIZES, t=AGES, viol_mult=VIOL_MULTS, depth=DEPTHS, rep=REPS)
-
+        "resources/1000g_pon.hg38.vcf.gz",
+        "resources/encode_blacklist/lists/hg38-blacklist.v2.bed.gz"
 
 ## -- setup -- ##
 
 rule download_1kgp_pon:
 # note that this will not work on discovery because of port22 closure; predownload instead
-    output: "resources/mask.bed"
+    output: 
+        vcf = "resources/1000g_pon.hg38.vcf.gz",
+        tbi = "resources/1000g_pon.hg38.vcf.gz.tbi"
     params:
-        url = config["accessibility_mask"]
+        url_base = config["resources"]["tgp_pon_url"]
     shell:
         """
-        wget -O {output} {params.url}
+        wget -O {output.vcf} -c {params.url_base}/1000g_pon.hg38.vcf.gz
+        wget -O {output.tbi} -c {params.url_base}/1000g_pon.hg38.vcf.gz.tbi
         """
+
+rule clone_encode_blacklist:
+    output: 
+        repo = directory("resources/encode_blacklist/"),
+        bed = "resources/encode_blacklist/lists/hg38-blacklist.v2.bed.gz"
+    params:
+        repo = config["resources"]["encode_blacklist_repo"],
+        commit = config["resources"]["encode_blacklist_commit"]
+    shell:
+        """
+        git clone {params.repo} {output}
+        git -C {output} checkout {params.commit}
+        """
+        
 
