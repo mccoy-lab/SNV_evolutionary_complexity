@@ -20,7 +20,30 @@ resources:
   encode_blacklist_repo: "https://github.com/Boyle-Lab/Blacklist.git"
   encode_blacklist_commit: "61a04d2c5e49341d76735d485c61f0d1177d08a8"
   tgp_pon_url: "https://storage.googleapis.com/gatk-best-practices/somatic-hg38"
- 
+  gatk_bundle_url: "https://storage.googleapis.com/gcp-public-data--broad-references/hg38/v0"
+
+# VQSR on the joint (multiallelic) VCF, one model per donor; the split VCF is regenerated afterwards.
+# Resource files are downloaded from gatk_bundle_url into resources/gatk_bundle/.
+vqsr:
+  snp:
+    annotations: [QD, MQ, MQRankSum, ReadPosRankSum, FS, SOR, DP]   # no InbreedingCoeff: clones are one individual
+    max_gaussians: 6
+    filter_level: 99.7
+    resources:
+      hapmap:   {file: hapmap_3.3.hg38.vcf.gz,                         index: hapmap_3.3.hg38.vcf.gz.tbi,                         known: false, training: true,  truth: true,  prior: 15}
+      omni:     {file: 1000G_omni2.5.hg38.vcf.gz,                      index: 1000G_omni2.5.hg38.vcf.gz.tbi,                      known: false, training: true,  truth: true,  prior: 12}
+      1000G:    {file: 1000G_phase1.snps.high_confidence.hg38.vcf.gz,  index: 1000G_phase1.snps.high_confidence.hg38.vcf.gz.tbi,  known: false, training: true,  truth: false, prior: 10}
+      dbsnp:    {file: Homo_sapiens_assembly38.dbsnp138.vcf,           index: Homo_sapiens_assembly38.dbsnp138.vcf.idx,           known: true,  training: false, truth: false, prior: 7}
+  indel:
+    annotations: [QD, MQRankSum, ReadPosRankSum, FS, SOR, DP]
+    max_gaussians: 4
+    filter_level: 99.0
+    resources:
+      mills:    {file: Mills_and_1000G_gold_standard.indels.hg38.vcf.gz,                      index: Mills_and_1000G_gold_standard.indels.hg38.vcf.gz.tbi,                      known: false, training: true,  truth: true,  prior: 12}
+      axiomPoly: {file: Axiom_Exome_Plus.genotypes.all_populations.poly.hg38.vcf.gz,         index: Axiom_Exome_Plus.genotypes.all_populations.poly.hg38.vcf.gz.tbi,         known: false, training: true,  truth: false, prior: 10}
+      dbsnp:    {file: Homo_sapiens_assembly38.dbsnp138.vcf,                                  index: Homo_sapiens_assembly38.dbsnp138.vcf.idx,                                  known: true,  training: false, truth: false, prior: 2}
+  tranches: [100.0, 99.95, 99.9, 99.8, 99.7, 99.6, 99.5, 99.0, 90.0]
+
 
 # Dataset paths and libraries
 #   normals:           kept out of clone QC/CNV, retained for germline filtering

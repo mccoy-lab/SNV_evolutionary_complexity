@@ -23,17 +23,48 @@ shell.prefix("set -euo pipefail;")
 pathlib.Path("logs/").mkdir(parents=True, exist_ok=True)
 
 #--- FUNCTIONS ---#
+# donor -> vcf_dir, across all datasets (donor names must be unique)
+DONOR_VCF_DIR = {}
+for dataset in config["datasets"].values():
+    for donor in dataset["donors"]:
+        if donor in DONOR_VCF_DIR:
+            raise ValueError(f"Donor '{donor}' appears in more than one dataset")
+        DONOR_VCF_DIR[donor] = dataset["vcf_dir"]
+DONORS = list(DONOR_VCF_DIR)
+
+OUT = config["output_dir"]
+GATK_BUNDLE = "resources/gatk_bundle"
+
+wildcard_constraints:
+    donor = "|".join(DONORS),
+    mode = "snp|indel"
+
+def joint_vcf(wildcards):
+    return config["vcfs"]["joint"].format(vcf_dir=DONOR_VCF_DIR[wildcards.donor], donor=wildcards.donor)
+
+def vqsr_resource_files(wildcards):
+    resources = config["vqsr"][wildcards.mode]["resources"].values()
+    return [f"{GATK_BUNDLE}/{r[k]}" for r in resources for k in ("file", "index")]
+
+def vqsr_resource_args(wildcards):
+    args = []
+    for name, r in config["vqsr"][wildcards.mode]["resources"].items():
+        flags = ",".join(f"{k}={str(r[k]).lower()}" for k in ("known", "training", "truth"))
+        args.append(f"--resource:{name},{flags},prior={r['prior']} {GATK_BUNDLE}/{r['file']}")
+    return " ".join(args)
 
 #--- RULES ---#
 localrules:
     all,
     download_1kgp_pon,
-    clone_encode_blacklist
+    clone_encode_blacklist,
+    download_gatk_bundle
 
 rule all:
     input:
         "resources/1000g_pon.hg38.vcf.gz",
-        "resources/encode_blacklist/lists/hg38-blacklist.v2.bed.gz"
+        "resources/encode_blacklist/lists/hg38-blacklist.v2.bed.gz",
+        expand(f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.split.vcf.gz", donor=DONORS)
 
 ## -- setup -- ##
 
@@ -61,6 +92,130 @@ rule clone_encode_blacklist:
         """
         git clone {params.repo} {output}
         git -C {output} checkout {params.commit}
+        """
+
+rule download_gatk_bundle:
+# VQSR training/truth resources (and their indexes) from the GATK hg38 bundle; predownload on discovery
+    output:
+        f"{GATK_BUNDLE}/{{file}}"
+    params:
+        url_base = config["resources"]["gatk_bundle_url"]
+    shell:
+        """
+        wget -O {output} -c {params.url_base}/{wildcards.file}
+        """
+
+## -- VQSR -- ##
+# Site-level recalibration on the joint VCF 
+
+rule vqsr_recalibrate:
+    input:
+        vcf = joint_vcf,
+        tbi = lambda wc: joint_vcf(wc) + ".tbi",
+        resources = vqsr_resource_files
+    output:
+        recal = temp(f"{OUT}/{{donor}}/vqsr/{{donor}}.{{mode}}.recal"),
+        idx = temp(f"{OUT}/{{donor}}/vqsr/{{donor}}.{{mode}}.recal.idx"),
+        tranches = temp(f"{OUT}/{{donor}}/vqsr/{{donor}}.{{mode}}.tranches")
+    params:
+        mode = lambda wc: wc.mode.upper(),
+        annotations = lambda wc: " ".join(f"-an {a}" for a in config["vqsr"][wc.mode]["annotations"]),
+        tranches = " ".join(f"-tranche {t}" for t in config["vqsr"]["tranches"]),
+        max_gaussians = lambda wc: config["vqsr"][wc.mode]["max_gaussians"],
+        resources = vqsr_resource_args,
+        xmx = lambda wc, resources: int(resources.mem_mb * 0.85)
+    resources:
+        mem_mb = 32000,
+        runtime = lambda wc, attempt: 240 * attempt
+    log:
+        "logs/vqsr/{donor}.{mode}.recalibrate.log"
+    conda:
+        "envs/gatk.yaml"
+    shell:
+        """
+        gatk VariantRecalibrator \\
+            --java-options "-Xmx{params.xmx}m" \\
+            -V {input.vcf} \\
+            -mode {params.mode} \\
+            {params.annotations} \\
+            {params.tranches} \\
+            --max-gaussians {params.max_gaussians} \\
+            {params.resources} \\
+            -O {output.recal} \\
+            --tranches-file {output.tranches} \\
+            &> {log}
+        """
+
+rule vqsr_apply:
+# SNP model first, then INDEL model on its output (INDEL mode also covers MIXED records)
+    input:
+        vcf = joint_vcf,
+        tbi = lambda wc: joint_vcf(wc) + ".tbi",
+        snp_recal = expand(rules.vqsr_recalibrate.output.recal, mode="snp", allow_missing=True),
+        snp_idx = expand(rules.vqsr_recalibrate.output.idx, mode="snp", allow_missing=True),
+        snp_tranches = expand(rules.vqsr_recalibrate.output.tranches, mode="snp", allow_missing=True),
+        indel_recal = expand(rules.vqsr_recalibrate.output.recal, mode="indel", allow_missing=True),
+        indel_idx = expand(rules.vqsr_recalibrate.output.idx, mode="indel", allow_missing=True),
+        indel_tranches = expand(rules.vqsr_recalibrate.output.tranches, mode="indel", allow_missing=True)
+    output:
+        tmp = temp(f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.snp_vqsr.vcf.gz"),
+        tmp_tbi = temp(f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.snp_vqsr.vcf.gz.tbi"),
+        vcf = f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.vcf.gz",
+        tbi = f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.vcf.gz.tbi"
+    params:
+        snp_level = config["vqsr"]["snp"]["filter_level"],
+        indel_level = config["vqsr"]["indel"]["filter_level"],
+        xmx = lambda wc, resources: int(resources.mem_mb * 0.85)
+    resources:
+        mem_mb = 16000,
+        runtime = lambda wc, attempt: 240 * attempt
+    log:
+        "logs/vqsr/{donor}.apply.log"
+    conda:
+        "envs/gatk.yaml"
+    shell:
+        """
+        gatk ApplyVQSR \\
+            --java-options "-Xmx{params.xmx}m" \\
+            -V {input.vcf} \\
+            -mode SNP \\
+            --recal-file {input.snp_recal} \\
+            --tranches-file {input.snp_tranches} \\
+            --truth-sensitivity-filter-level {params.snp_level} \\
+            -O {output.tmp} \\
+            &> {log}
+
+        gatk ApplyVQSR \\
+            --java-options "-Xmx{params.xmx}m" \\
+            -V {output.tmp} \\
+            -mode INDEL \\
+            --recal-file {input.indel_recal} \\
+            --tranches-file {input.indel_tranches} \\
+            --truth-sensitivity-filter-level {params.indel_level} \\
+            -O {output.vcf} \\
+            &>> {log}
+        """
+
+rule vqsr_split_multiallelic:
+# Regenerate the split VCF from the recalibrated joint VCF so FILTER carries over to every allele
+    input:
+        vcf = rules.vqsr_apply.output.vcf,
+        tbi = rules.vqsr_apply.output.tbi
+    output:
+        vcf = f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.split.vcf.gz",
+        tbi = f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.split.vcf.gz.tbi"
+    threads: 4
+    resources:
+        mem_mb = 16000,
+        runtime = lambda wc, attempt: 120 * attempt
+    log:
+        "logs/vqsr/{donor}.split.log"
+    conda:
+        "envs/gatk.yaml"
+    shell:
+        """
+        bcftools norm -m -any --threads {threads} -O z -o {output.vcf} {input.vcf} 2> {log}
+        bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
         """
         
 

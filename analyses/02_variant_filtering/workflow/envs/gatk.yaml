@@ -1,0 +1,8 @@
+name: gatk
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - openjdk=17.0.17
+  - gatk4=4.6.2.0
+  - bcftools
