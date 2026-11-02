@@ -64,7 +64,8 @@ rule all:
     input:
         "resources/1000g_pon.hg38.vcf.gz",
         "resources/encode_blacklist/lists/hg38-blacklist.v2.bed.gz",
-        expand(f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.split.vcf.gz", donor=DONORS)
+        # expand(f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.split.vcf.gz", donor=DONORS)
+        expand(f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.split.vcf.gz", donor="st2")
 
 ## -- setup -- ##
 
@@ -82,16 +83,18 @@ rule download_1kgp_pon:
         """
 
 rule clone_encode_blacklist:
-    output: 
-        repo = directory("resources/encode_blacklist/"),
+    output:
         bed = "resources/encode_blacklist/lists/hg38-blacklist.v2.bed.gz"
     params:
         repo = config["resources"]["encode_blacklist_repo"],
         commit = config["resources"]["encode_blacklist_commit"]
     shell:
         """
-        git clone {params.repo} {output}
-        git -C {output} checkout {params.commit}
+        tmp=$(mktemp -d)
+        trap 'rm -rf "$tmp"' EXIT
+        git clone {params.repo} "$tmp/Blacklist"
+        git -C "$tmp/Blacklist" checkout {params.commit}
+        cp "$tmp/Blacklist/lists/hg38-blacklist.v2.bed.gz" {output.bed}
         """
 
 rule download_gatk_bundle:
