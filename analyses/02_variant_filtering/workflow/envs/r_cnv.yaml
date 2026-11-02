@@ -5,3 +5,4 @@ channels:
 dependencies:
   - r-base
   - bioconductor-dnacopy
+  - r-data.table

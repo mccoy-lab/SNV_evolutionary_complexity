@@ -65,19 +65,24 @@ qc:
   max_hom_rate: 0.05              # median across chromosomes; higher suggests a swap or wrong individual
   overrides: {}                   # by dataset or donor, e.g. {shortTL: {min_median_dp: 8}, st2: {max_hom_rate: 0.08}}
 
-# CNV detection per QC-passing clone; output is a per-clone mask BED applied in Stage C.
-# Male chrX is not assessed (no germline hets); chrY is never assessed.
+# CNV detection per QC-passing clone; output is a per-clone mask BED applied in Stage C. Male chrX is not assessed; chrY never is.
 cnv:
   bin_n_sites: 300                # panel sites per bin
   min_bin_frac_covered: 0.3       # allelic signals are NA in bins with fewer covered sites
   min_reference_clones: 3         # depth reference per bin = median of allelically normal clones; all clones if fewer
-  segmentation:
-    alpha: 0.01                   # DNAcopy CBS significance level
-  call:                           # a segment is masked if any threshold is exceeded
-    abs_log_ratio: 0.25
+  reference_normal:               # a clone's bin counts as allelically normal (for the depth reference and model fit) if within both
     mirrored_baf_excess: 0.05     # above the clone's genome-wide median |VAF - 0.5|
     het_loss_frac: 0.30
-    min_bins: 3
+  segmentation:
+    alpha: 0.01                   # DNAcopy CBS significance level
+  model:
+    cell_fractions: [0.3, 0.5, 0.7, 1.0]   # mosaic levels for non-normal states, integrated out with uniform weight
+    error_rate: 0.01              # floor/ceiling on expected VAF (sequencing error, LOH states)
+    em_max_iter: 200
+    em_tol: 1.0e-8
+    prior_pseudocount: 1          # Dirichlet pseudocount per state in the EM prior update
+    split_penalty: 1.5            # refine CBS segments when the log-lik gain > split_penalty * log(sites) per added breakpoint (BIC, ~3 params per breakpoint)
+    min_posterior: 0.95           # mask segments with P(CNV) at or above this
   pad_bp: 500000
   overrides: {}                   # per donor and clone, e.g. {st2: {CLONE_ID: {add: ["chr9:1-40000000"], drop: ["chr1:1-1000000"]}}}
 

@@ -356,14 +356,16 @@ rule sample_qc:
         "scripts/sample_qc.py"
 
 ## -- Stage B: CNV masking -- ##
-# QC-passing clones only; depth is normalised against the median of those clones
+# QC-passing clones only. DNAcopy proposes breakpoints; a likelihood model gives each segment P(CNV).
+# Segments above cnv.model.min_posterior are masked.
 
 rule cnv_bins:
     input:
         npz = rules.het_panel.output.npz,
         passed = rules.sample_qc.output.passed
     output:
-        bins = f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_bins.tsv.gz"
+        bins = f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_bins.tsv.gz",
+        sites = temp(f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_sites.tsv.gz")
     params:
         cnv = config["cnv"],
         min_sample_dp = config["germline_het_panel"]["min_sample_dp"]
@@ -377,17 +379,14 @@ rule cnv_bins:
         "scripts/cnv_bins.py"
 
 rule cnv_segment:
-# CBS (DNAcopy) on each signal per clone; flagged segments are padded, merged and written as a mask BED
+# DNAcopy on each signal per clone; segments only propose breakpoints
     input:
         bins = rules.cnv_bins.output.bins
     output:
-        segments = f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_segments.tsv",
-        bed = f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_mask.bed",
-        pdf = f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_plots.pdf"
+        segments = f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_segments.tsv"
     params:
         cnv = config["cnv"],
-        contigs = config["contigs"]["autosomes"] + [config["contigs"]["x"]],
-        overrides = lambda wc: (config["cnv"].get("overrides") or {}).get(wc.donor) or {}
+        contigs = config["contigs"]["autosomes"] + [config["contigs"]["x"]]
     resources:
         mem_mb = 8000,
         runtime = lambda wc, attempt: 60 * attempt
@@ -397,6 +396,31 @@ rule cnv_segment:
         "envs/r_cnv.yaml"
     script:
         "scripts/cnv_segment.R"
+
+rule cnv_posterior:
+# P(CNV) per segment from site-level allele counts and bin depth; writes the mask BED and plots
+    input:
+        bins = rules.cnv_bins.output.bins,
+        sites = rules.cnv_bins.output.sites,
+        segments = rules.cnv_segment.output.segments
+    output:
+        posterior = f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_posterior.tsv",
+        model = f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_model.tsv",
+        bed = f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_mask.bed",
+        pdf = f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_plots.pdf"
+    params:
+        cnv = config["cnv"],
+        contigs = config["contigs"]["autosomes"] + [config["contigs"]["x"]],
+        overrides = lambda wc: (config["cnv"].get("overrides") or {}).get(wc.donor) or {}
+    resources:
+        mem_mb = 32000,
+        runtime = lambda wc, attempt: 120 * attempt
+    log:
+        "logs/cnv/{donor}.posterior.log"
+    conda:
+        "envs/r_cnv.yaml"
+    script:
+        "scripts/cnv_posterior.R"
 
 ## -- Stage C: soft-masked VCF -- ##
 # Split VCF restricted to QC-passing clones + normals (AC/AN recomputed by bcftools view -S).
@@ -429,7 +453,7 @@ rule subset_samples:
 rule apply_cnv_mask:
     input:
         bcf = rules.subset_samples.output.bcf,
-        bed = rules.cnv_segment.output.bed,
+        bed = rules.cnv_posterior.output.bed,
         normals = rules.validate_samples.output.normals
     output:
         vcf = f"{OUT}/{{donor}}/masked/{{donor}}.grch38.vqsr.split.masked.vcf.gz",
