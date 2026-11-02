@@ -1,8 +1,0 @@
-name: vf_r_cnv
-channels:
-  - conda-forge
-  - bioconda
-dependencies:
-  - r-base
-  - bioconductor-dnacopy
-  - r-data.table

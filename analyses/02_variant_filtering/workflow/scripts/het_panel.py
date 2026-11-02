@@ -4,7 +4,7 @@ A site is kept when, across clones:
   - at least min_frac_covered of clones have DP >= min_sample_dp
   - at least min_het_clones covered clones have VAF within het_vaf_range
   - mean clone depth is within site_mean_dp_range x the donor median
-Only a few clones need to be het, so a site stays in the panel even when a CNV/LOH affects most
+Only a few clones need to be het, so a site stays in the panel even when LOH affects most
 clones; the known-polymorphism restriction upstream is what keeps somatic variants out.
 
 AD is read with `bcftools query` and filtered in chunks; missing AD values count as 0 reads.

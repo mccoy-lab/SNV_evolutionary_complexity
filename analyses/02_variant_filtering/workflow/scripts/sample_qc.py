@@ -8,7 +8,7 @@ hom_rate        per-chromosome fraction of covered panel sites (DP >= min_sample
                 allele, median across chromosomes; high values across most chromosomes suggest a
                 sample swap or different individual
 Both allelic metrics take the median across chromosomes so LOH on a few chromosomes does not fail
-a clone; those regions are handled by CNV masking instead.
+a clone.
 """
 
 import sys

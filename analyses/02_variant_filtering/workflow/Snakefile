@@ -92,10 +92,8 @@ rule all:
         "resources/encode_blacklist/lists/hg38-blacklist.v2.bed.gz",
         # expand(f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.split.vcf.gz", donor=DONORS)
         expand(f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.split.vcf.gz", donor="st2"),
-        # expand(f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_plots.pdf", donor=DONORS)
-        expand(f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_plots.pdf", donor="st2"),
-        # expand(f"{OUT}/{{donor}}/masked/{{donor}}.grch38.vqsr.split.masked.vcf.gz", donor=DONORS)
-        expand(f"{OUT}/{{donor}}/masked/{{donor}}.grch38.vqsr.split.masked.vcf.gz", donor="st2")
+        # expand(f"{OUT}/{{donor}}/qc_pass/{{donor}}.grch38.vqsr.split.qc_pass.vcf.gz", donor=DONORS)
+        expand(f"{OUT}/{{donor}}/qc_pass/{{donor}}.grch38.vqsr.split.qc_pass.vcf.gz", donor="st2")
 
 ## -- setup -- ##
 
@@ -317,7 +315,7 @@ rule het_panel_sites:
         """
 
 rule het_panel:
-# Germline het panel shared by sample QC and CNV detection
+# Germline het panel used by sample QC
     input:
         bcf = rules.het_panel_sites.output.bcf,
         clones = rules.validate_samples.output.clones
@@ -355,115 +353,32 @@ rule sample_qc:
     script:
         "scripts/sample_qc.py"
 
-## -- Stage B: CNV masking -- ##
-# QC-passing clones only. DNAcopy proposes breakpoints; a likelihood model gives each segment P(CNV).
-# Segments above cnv.model.min_posterior are masked.
-
-rule cnv_bins:
-    input:
-        npz = rules.het_panel.output.npz,
-        passed = rules.sample_qc.output.passed
-    output:
-        bins = f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_bins.tsv.gz",
-        sites = temp(f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_sites.tsv.gz")
-    params:
-        cnv = config["cnv"],
-        min_sample_dp = config["germline_het_panel"]["min_sample_dp"]
-    resources:
-        mem_mb = 16000
-    log:
-        "logs/cnv/{donor}.bins.log"
-    conda:
-        "envs/python.yaml"
-    script:
-        "scripts/cnv_bins.py"
-
-rule cnv_segment:
-# DNAcopy on each signal per clone; segments only propose breakpoints
-    input:
-        bins = rules.cnv_bins.output.bins
-    output:
-        segments = f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_segments.tsv"
-    params:
-        cnv = config["cnv"],
-        contigs = config["contigs"]["autosomes"] + [config["contigs"]["x"]]
-    resources:
-        mem_mb = 8000,
-        runtime = lambda wc, attempt: 60 * attempt
-    log:
-        "logs/cnv/{donor}.segment.log"
-    conda:
-        "envs/r_cnv.yaml"
-    script:
-        "scripts/cnv_segment.R"
-
-rule cnv_posterior:
-# P(CNV) per segment from site-level allele counts and bin depth; writes the mask BED and plots
-    input:
-        bins = rules.cnv_bins.output.bins,
-        sites = rules.cnv_bins.output.sites,
-        segments = rules.cnv_segment.output.segments
-    output:
-        posterior = f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_posterior.tsv",
-        model = f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_model.tsv",
-        bed = f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_mask.bed",
-        pdf = f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_plots.pdf"
-    params:
-        cnv = config["cnv"],
-        contigs = config["contigs"]["autosomes"] + [config["contigs"]["x"]],
-        overrides = lambda wc: (config["cnv"].get("overrides") or {}).get(wc.donor) or {}
-    resources:
-        mem_mb = 32000,
-        runtime = lambda wc, attempt: 120 * attempt
-    log:
-        "logs/cnv/{donor}.posterior.log"
-    conda:
-        "envs/r_cnv.yaml"
-    script:
-        "scripts/cnv_posterior.R"
-
-## -- Stage C: soft-masked VCF -- ##
+## -- Stage B: QC-passing VCF -- ##
 # Split VCF restricted to QC-passing clones + normals (AC/AN recomputed by bcftools view -S).
-# CNV-masked clones are flagged with FORMAT/FT=CNV; genotypes are left unchanged.
 # Records with no alt read in any retained clone are dropped.
 
-rule subset_samples:
+rule qc_pass_vcf:
     input:
         vcf = rules.vqsr_split_multiallelic.output.vcf,
         tbi = rules.vqsr_split_multiallelic.output.tbi,
         passed = rules.sample_qc.output.passed,
         normals = rules.validate_samples.output.normals
     output:
-        bcf = temp(f"{OUT}/{{donor}}/masked/{{donor}}.subset.bcf")
+        vcf = f"{OUT}/{{donor}}/qc_pass/{{donor}}.grch38.vqsr.split.qc_pass.vcf.gz",
+        tbi = f"{OUT}/{{donor}}/qc_pass/{{donor}}.grch38.vqsr.split.qc_pass.vcf.gz.tbi"
     threads: 4
     resources:
         mem_mb = 8000,
         runtime = lambda wc, attempt: 120 * attempt
     log:
-        "logs/masked/{donor}.subset.log"
+        "logs/qc_pass/{donor}.log"
     conda:
         "envs/python.yaml"
     shell:
         """
-        cat {input.passed} {input.normals} > {output.bcf}.samples
-        bcftools view -S {output.bcf}.samples --threads {threads} -Ob -o {output.bcf} {input.vcf} 2> {log}
-        rm {output.bcf}.samples
+        cat {input.passed} {input.normals} > {output.vcf}.samples
+        bcftools view -S {output.vcf}.samples --threads {threads} -Ou {input.vcf} 2> {log} \\
+            | bcftools view -i 'SUM(FMT/AD[@{input.passed}:1])>0' --threads {threads} -Oz -o {output.vcf} 2>> {log}
+        bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
+        rm {output.vcf}.samples
         """
-
-rule apply_cnv_mask:
-    input:
-        bcf = rules.subset_samples.output.bcf,
-        bed = rules.cnv_posterior.output.bed,
-        normals = rules.validate_samples.output.normals
-    output:
-        vcf = f"{OUT}/{{donor}}/masked/{{donor}}.grch38.vqsr.split.masked.vcf.gz",
-        tbi = f"{OUT}/{{donor}}/masked/{{donor}}.grch38.vqsr.split.masked.vcf.gz.tbi"
-    resources:
-        mem_mb = 8000,
-        runtime = lambda wc, attempt: 240 * attempt
-    log:
-        "logs/masked/{donor}.apply_cnv_mask.log"
-    conda:
-        "envs/python.yaml"
-    script:
-        "scripts/apply_cnv_mask.py"
