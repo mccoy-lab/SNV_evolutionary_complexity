@@ -44,6 +44,43 @@ vqsr:
       dbsnp:    {file: Homo_sapiens_assembly38.dbsnp138.vcf,                                  index: Homo_sapiens_assembly38.dbsnp138.vcf.idx,                                  known: true,  training: false, truth: false, prior: 2}
   tranches: [100.0, 99.95, 99.9, 99.8, 99.7, 99.6, 99.5, 99.0, 90.0]
 
+# Extra BED files masked alongside the ENCODE blacklist (segdups, low mappability, centromeres, ...)
+site_masks:
+  extra_beds: []
+
+# Germline het panel: sites used by sample QC and CNV detection, built from the joint VQSR VCF
+germline_het_panel:
+  known_polymorphism: resources/gatk_bundle/1000G_phase1.snps.high_confidence.hg38.vcf.gz   # null to disable
+  min_sample_dp: 10               # a clone's genotype counts only at this depth
+  min_frac_covered: 0.5           # of clones with DP >= min_sample_dp
+  min_het_clones: 2               # covered clones with VAF in het_vaf_range
+  het_vaf_range: [0.3, 0.7]
+  site_mean_dp_range: [0.5, 2.0]  # x donor median; drops collapsed repeats and dropouts
+
+# Sample-wise QC (clones only), at germline het panel sites
+qc:
+  min_median_dp: 10
+  min_allele_reads: 2             # reads per allele for a het to count as detected
+  min_het_detection: 0.90         # fraction of panel sites where both alleles are detected
+  max_hom_rate: 0.05              # median across chromosomes; higher suggests a swap or wrong individual
+  overrides: {}                   # by dataset or donor, e.g. {shortTL: {min_median_dp: 8}, st2: {max_hom_rate: 0.08}}
+
+# CNV detection per QC-passing clone; output is a per-clone mask BED applied in Stage C.
+# Male chrX is not assessed (no germline hets); chrY is never assessed.
+cnv:
+  bin_n_sites: 300                # panel sites per bin
+  min_bin_frac_covered: 0.3       # allelic signals are NA in bins with fewer covered sites
+  min_reference_clones: 3         # depth reference per bin = median of allelically normal clones; all clones if fewer
+  segmentation:
+    alpha: 0.01                   # DNAcopy CBS significance level
+  call:                           # a segment is masked if any threshold is exceeded
+    abs_log_ratio: 0.25
+    mirrored_baf_excess: 0.05     # above the clone's genome-wide median |VAF - 0.5|
+    het_loss_frac: 0.30
+    min_bins: 3
+  pad_bp: 500000
+  overrides: {}                   # per donor and clone, e.g. {st2: {CLONE_ID: {add: ["chr9:1-40000000"], drop: ["chr1:1-1000000"]}}}
+
 
 # Dataset paths and libraries
 #   normals:           kept out of clone QC/CNV, retained for germline filtering
