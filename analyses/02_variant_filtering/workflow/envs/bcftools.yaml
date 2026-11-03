@@ -1,10 +1,6 @@
-name: vf_python
+name: vf_bcftools
 channels:
   - conda-forge
   - bioconda
 dependencies:
-  - python=3.12
   - bcftools
-  - cyvcf2
-  - numpy
-  - pandas

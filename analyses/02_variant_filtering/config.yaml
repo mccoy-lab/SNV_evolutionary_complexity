@@ -5,23 +5,14 @@ vcfs:
 
 output_dir: results
 
-# Contig names as they appear in the VCFs (GRCh38.d1.vd1 uses the chr prefix)
-contigs:
-  autosomes: [chr1, chr2, chr3, chr4, chr5, 
-              chr6, chr7, chr8, chr9, chr10, 
-              chr11, chr12, chr13, chr14, chr15, 
-              chr16, chr17, chr18, chr19, chr20, 
-              chr21, chr22]
-  x: chrX
-  y: chrY
-
-# Regions never used for QC signals (and later, never called)
+# Downloaded resources
 resources:
   strict_mask_url: "https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/working/20160622_genome_mask_GRCh38/StrictMask/20160622.allChr.mask.bed"   # BED of accessible bases; everything else is masked
   tgp_pon_url: "https://storage.googleapis.com/gatk-best-practices/somatic-hg38"
   gatk_bundle_url: "https://storage.googleapis.com/gcp-public-data--broad-references/hg38/v0"
 
-# VQSR on the joint (multiallelic) VCF, one model per donor; the split VCF is regenerated afterwards.
+# VQSR on the joint (multiallelic) VCF, one model per donor; non-PASS records are removed and the split VCF
+# is regenerated afterwards.
 # Resource files are downloaded from gatk_bundle_url into resources/gatk_bundle/.
 vqsr:
   snp:
@@ -43,29 +34,12 @@ vqsr:
       dbsnp:    {file: Homo_sapiens_assembly38.dbsnp138.vcf,                                  index: Homo_sapiens_assembly38.dbsnp138.vcf.idx,                                  known: true,  training: false, truth: false, prior: 2}
   tranches: [100.0, 99.95, 99.9, 99.8, 99.7, 99.6, 99.5, 99.0, 90.0]
 
-# Extra BED files masked alongside the regions outside the 1000G strict mask (regions to exclude, not keep)
+# Records starting outside the 1000G strict mask, or in these extra BEDs (regions to exclude, not keep), are removed
 site_masks:
   extra_beds: []
 
-# Germline het panel: sites used by sample QC, built from the joint VQSR VCF
-germline_het_panel:
-  known_polymorphism: resources/gatk_bundle/1000G_phase1.snps.high_confidence.hg38.vcf.gz   # null to disable
-  min_sample_dp: 10               # a clone's genotype counts only at this depth
-  min_frac_covered: 0.5           # of clones with DP >= min_sample_dp
-  min_het_clones: 2               # covered clones with VAF in het_vaf_range
-  het_vaf_range: [0.3, 0.7]
-  site_mean_dp_range: [0.5, 2.0]  # x donor median; drops collapsed repeats and dropouts
-
-# Sample-wise QC (clones only), at germline het panel sites
-qc:
-  min_median_dp: 10
-  min_allele_reads: 2             # reads per allele for a het to count as detected
-  min_het_detection: 0.90         # fraction of panel sites where both alleles are detected
-  max_hom_rate: 0.05              # median across chromosomes; higher suggests a swap or wrong individual
-  overrides: {}                   # by dataset or donor, e.g. {shortTL: {min_median_dp: 8}, st2: {max_hom_rate: 0.08}}
-
 # Dataset paths and libraries
-#   normals:           kept out of clone QC, retained for germline filtering
+#   normals:           non-clonal libraries (bulk, buccal), by tissue
 #   exclude_libraries: removed entirely by prior evidence
 datasets:
   shortTL:

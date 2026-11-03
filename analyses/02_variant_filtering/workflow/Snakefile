@@ -25,13 +25,11 @@ pathlib.Path("logs/").mkdir(parents=True, exist_ok=True)
 #--- FUNCTIONS ---#
 # donor -> vcf_dir, across all datasets (donor names must be unique)
 DONOR_VCF_DIR = {}
-DONOR_DATASET = {}
-for dataset_name, dataset in config["datasets"].items():
+for dataset in config["datasets"].values():
     for donor in dataset["donors"]:
         if donor in DONOR_VCF_DIR:
             raise ValueError(f"Donor '{donor}' appears in more than one dataset")
         DONOR_VCF_DIR[donor] = dataset["vcf_dir"]
-        DONOR_DATASET[donor] = dataset_name
 DONORS = list(DONOR_VCF_DIR)
 
 OUT = config["output_dir"]
@@ -55,45 +53,20 @@ def vqsr_resource_args(wildcards):
         args.append(f"--resource:{name},{flags},prior={r['prior']} {GATK_BUNDLE}/{r['file']}")
     return " ".join(args)
 
-def donor_config(donor):
-    return config["datasets"][DONOR_DATASET[donor]]["donors"][donor]
-
-def panel_contigs(wildcards):
-    # chrX carries germline hets only in female donors; chrY is never used
-    contigs = list(config["contigs"]["autosomes"])
-    if donor_config(wildcards.donor)["sex"] == "F":
-        contigs.append(config["contigs"]["x"])
-    return contigs
-
-def qc_thresholds(wildcards):
-    # global thresholds, then dataset-level, then donor-level overrides
-    overrides = config["qc"].get("overrides") or {}
-    thresholds = {k: v for k, v in config["qc"].items() if k != "overrides"}
-    thresholds.update(overrides.get(DONOR_DATASET[wildcards.donor]) or {})
-    thresholds.update(overrides.get(wildcards.donor) or {})
-    return thresholds
-
-def known_polymorphism_files(wildcards):
-    known = config["germline_het_panel"]["known_polymorphism"]
-    return [known, known + ".tbi"] if known else []
-
 #--- RULES ---#
 localrules:
     all,
     download_1kgp_pon,
     download_1kgp_strict_mask,
     download_gatk_bundle,
-    site_mask_bed,
-    validate_samples
+    site_mask_bed
 
 rule all:
     input:
         "resources/1000g_pon.hg38.vcf.gz",
         "resources/1kgp_strict_mask/20160622.allChr.mask.bed.gz",
-        # expand(f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.split.vcf.gz", donor=DONORS)
-        expand(f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.split.vcf.gz", donor="st2"),
-        # expand(f"{OUT}/{{donor}}/qc_pass/{{donor}}.grch38.vqsr.split.qc_pass.vcf.gz", donor=DONORS)
-        expand(f"{OUT}/{{donor}}/qc_pass/{{donor}}.grch38.vqsr.split.qc_pass.vcf.gz", donor="st2")
+        # expand(f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.split.vcf.gz", donor=DONORS)
+        expand(f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.split.vcf.gz", donor="st2")
 
 ## -- setup -- ##
 
@@ -143,7 +116,7 @@ rule site_mask_bed:
     output:
         bed = "resources/site_mask.bed"
     conda:
-        "envs/python.yaml"
+        "envs/bcftools.yaml"
     shell:
         """
         bcftools view -h {input.vcf} \\
@@ -256,146 +229,49 @@ rule vqsr_apply:
             &>> {log}
         """
 
-rule vqsr_split_multiallelic:
-# Regenerate the split VCF from the recalibrated joint VCF so FILTER carries over to every allele
+## -- Site filter -- ##
+# Drops VQSR non-PASS records and records starting in the site mask; every later step reads these VCFs
+
+rule site_filter:
     input:
         vcf = rules.vqsr_apply.output.vcf,
-        tbi = rules.vqsr_apply.output.tbi
+        tbi = rules.vqsr_apply.output.tbi,
+        mask = rules.site_mask_bed.output.bed
     output:
-        vcf = f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.split.vcf.gz",
-        tbi = f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.split.vcf.gz.tbi"
+        vcf = f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.vcf.gz",
+        tbi = f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.vcf.gz.tbi"
+    threads: 4
+    resources:
+        mem_mb = 8000,
+        runtime = lambda wc, attempt: 120 * attempt
+    log:
+        "logs/site_filter/{donor}.log"
+    conda:
+        "envs/bcftools.yaml"
+    shell:
+        """
+        bcftools view -f PASS -T ^{input.mask} --threads {threads} -Oz -o {output.vcf} {input.vcf} 2> {log}
+        bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
+        """
+
+rule split_multiallelic:
+# Regenerate the split VCF from the filtered joint VCF
+    input:
+        vcf = rules.site_filter.output.vcf,
+        tbi = rules.site_filter.output.tbi
+    output:
+        vcf = f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.split.vcf.gz",
+        tbi = f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.split.vcf.gz.tbi"
     threads: 4
     resources:
         mem_mb = 16000,
         runtime = lambda wc, attempt: 120 * attempt
     log:
-        "logs/vqsr/{donor}.split.log"
+        "logs/site_filter/{donor}.split.log"
     conda:
-        "envs/gatk.yaml"
+        "envs/bcftools.yaml"
     shell:
         """
         bcftools norm -m -any --threads {threads} -O z -o {output.vcf} {input.vcf} 2> {log}
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
-        """
-        
-## -- Stage A: sample QC -- ##
-# Uses the recalibrated joint VCF. Clones = all VCF samples minus normals and exclude_libraries.
-
-rule validate_samples:
-# Fails if any configured normal or excluded library is missing from the VCF
-    input:
-        vcf = rules.vqsr_apply.output.vcf
-    output:
-        clones = f"{OUT}/{{donor}}/samples/{{donor}}.clones.txt",
-        normals = f"{OUT}/{{donor}}/samples/{{donor}}.normals.txt",
-        roles = f"{OUT}/{{donor}}/samples/{{donor}}.sample_roles.tsv"
-    params:
-        normals = lambda wc: donor_config(wc.donor).get("normals") or {},
-        exclude = lambda wc: donor_config(wc.donor).get("exclude_libraries") or {}
-    log:
-        "logs/samples/{donor}.validate.log"
-    conda:
-        "envs/python.yaml"
-    script:
-        "scripts/validate_samples.py"
-
-rule het_panel_sites:
-# Candidate germline het sites: PASS biallelic SNPs outside the site mask, optionally restricted
-# to known polymorphisms (exact REF/ALT match); clones only
-    input:
-        vcf = rules.vqsr_apply.output.vcf,
-        tbi = rules.vqsr_apply.output.tbi,
-        mask = rules.site_mask_bed.output.bed,
-        clones = rules.validate_samples.output.clones,
-        known = known_polymorphism_files
-    output:
-        bcf = temp(f"{OUT}/{{donor}}/qc/{{donor}}.het_panel_candidates.bcf")
-    params:
-        contigs = lambda wc: ",".join(panel_contigs(wc)),
-        known = config["germline_het_panel"]["known_polymorphism"] or ""
-    resources:
-        mem_mb = 8000,
-        runtime = lambda wc, attempt: 120 * attempt
-    log:
-        "logs/qc/{donor}.het_panel_sites.log"
-    conda:
-        "envs/python.yaml"
-    shell:
-        """
-        samples=$(paste -sd, - < {input.clones})
-        if [ -n "{params.known}" ]; then
-            bcftools isec -n=2 -w1 -r {params.contigs} -Ou {input.vcf} {params.known} 2> {log}
-        else
-            bcftools view -r {params.contigs} -Ou {input.vcf} 2> {log}
-        fi \\
-            | bcftools view -f PASS -m2 -M2 -v snps -T ^{input.mask} -s "$samples" -Ob -o {output.bcf} 2>> {log}
-        """
-
-rule het_panel:
-# Germline het panel used by sample QC
-    input:
-        bcf = rules.het_panel_sites.output.bcf,
-        clones = rules.validate_samples.output.clones
-    output:
-        npz = f"{OUT}/{{donor}}/qc/{{donor}}.het_panel.npz",
-        summary = f"{OUT}/{{donor}}/qc/{{donor}}.het_panel.summary.tsv"
-    params:
-        panel = config["germline_het_panel"]
-    resources:
-        mem_mb = 16000,
-        runtime = lambda wc, attempt: 120 * attempt
-    log:
-        "logs/qc/{donor}.het_panel.log"
-    conda:
-        "envs/python.yaml"
-    script:
-        "scripts/het_panel.py"
-
-rule sample_qc:
-# Per-clone depth, het detection rate and identity (hom rate at germline hets)
-    input:
-        npz = rules.het_panel.output.npz
-    output:
-        tsv = f"{OUT}/{{donor}}/qc/{{donor}}.sample_qc.tsv",
-        passed = f"{OUT}/{{donor}}/qc/{{donor}}.clones_pass.txt"
-    params:
-        thresholds = qc_thresholds,
-        min_sample_dp = config["germline_het_panel"]["min_sample_dp"]
-    resources:
-        mem_mb = 16000
-    log:
-        "logs/qc/{donor}.sample_qc.log"
-    conda:
-        "envs/python.yaml"
-    script:
-        "scripts/sample_qc.py"
-
-## -- Stage B: QC-passing VCF -- ##
-# Split VCF restricted to QC-passing clones + normals (AC/AN recomputed by bcftools view -S).
-# Records with no alt read in any retained clone are dropped.
-
-rule qc_pass_vcf:
-    input:
-        vcf = rules.vqsr_split_multiallelic.output.vcf,
-        tbi = rules.vqsr_split_multiallelic.output.tbi,
-        passed = rules.sample_qc.output.passed,
-        normals = rules.validate_samples.output.normals
-    output:
-        vcf = f"{OUT}/{{donor}}/qc_pass/{{donor}}.grch38.vqsr.split.qc_pass.vcf.gz",
-        tbi = f"{OUT}/{{donor}}/qc_pass/{{donor}}.grch38.vqsr.split.qc_pass.vcf.gz.tbi"
-    threads: 4
-    resources:
-        mem_mb = 8000,
-        runtime = lambda wc, attempt: 120 * attempt
-    log:
-        "logs/qc_pass/{donor}.log"
-    conda:
-        "envs/python.yaml"
-    shell:
-        """
-        cat {input.passed} {input.normals} > {output.vcf}.samples
-        bcftools view -S {output.vcf}.samples --threads {threads} -Ou {input.vcf} 2> {log} \\
-            | bcftools view -i 'SUM(FMT/AD[@{input.passed}:1])>0' --threads {threads} -Oz -o {output.vcf} 2>> {log}
-        bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
-        rm {output.vcf}.samples
         """
