@@ -81,7 +81,7 @@ def known_polymorphism_files(wildcards):
 localrules:
     all,
     download_1kgp_pon,
-    clone_encode_blacklist,
+    download_1kgp_strict_mask,
     download_gatk_bundle,
     site_mask_bed,
     validate_samples
@@ -89,7 +89,7 @@ localrules:
 rule all:
     input:
         "resources/1000g_pon.hg38.vcf.gz",
-        "resources/encode_blacklist/lists/hg38-blacklist.v2.bed.gz",
+        "resources/1kgp_strict_mask/20160622.allChr.mask.bed.gz",
         # expand(f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.split.vcf.gz", donor=DONORS)
         expand(f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.split.vcf.gz", donor="st2"),
         # expand(f"{OUT}/{{donor}}/qc_pass/{{donor}}.grch38.vqsr.split.qc_pass.vcf.gz", donor=DONORS)
@@ -110,19 +110,15 @@ rule download_1kgp_pon:
         wget -O {output.tbi} -c {params.url_base}/1000g_pon.hg38.vcf.gz.tbi
         """
 
-rule clone_encode_blacklist:
+rule download_1kgp_strict_mask:
+# 1000 Genomes GRCh38 strict accessibility mask: a BED of the accessible (passing) bases
     output:
-        bed = "resources/encode_blacklist/lists/hg38-blacklist.v2.bed.gz"
+        bed = "resources/1kgp_strict_mask/20160622.allChr.mask.bed.gz"
     params:
-        repo = config["resources"]["encode_blacklist_repo"],
-        commit = config["resources"]["encode_blacklist_commit"]
+        url = config["resources"]["strict_mask_url"]
     shell:
         """
-        tmp=$(mktemp -d)
-        trap 'rm -rf "$tmp"' EXIT
-        git clone {params.repo} "$tmp/Blacklist"
-        git -C "$tmp/Blacklist" checkout {params.commit}
-        cp "$tmp/Blacklist/lists/hg38-blacklist.v2.bed.gz" {output.bed}
+        wget -O - {params.url} | gzip > {output.bed}
         """
 
 rule download_gatk_bundle:
@@ -137,15 +133,36 @@ rule download_gatk_bundle:
         """
 
 rule site_mask_bed:
-# ENCODE blacklist plus any extra BEDs from config; sites in these regions are never used
+# Everything outside the strict mask's accessible regions, over every contig in the VCF header (contigs
+# the mask does not cover are masked whole), plus any extra BEDs from config; sites in these regions
+# are never used. Contig lengths come from the first donor's joint VCF; all donors share the reference.
     input:
-        beds = [rules.clone_encode_blacklist.output.bed] + config["site_masks"]["extra_beds"]
+        accessible = rules.download_1kgp_strict_mask.output.bed,
+        vcf = config["vcfs"]["joint"].format(vcf_dir=DONOR_VCF_DIR[DONORS[0]], donor=DONORS[0]),
+        extra = config["site_masks"]["extra_beds"]
     output:
         bed = "resources/site_mask.bed"
+    conda:
+        "envs/python.yaml"
     shell:
         """
-        for f in {input.beds}; do gzip -cdf "$f"; done \\
-            | grep -v '^#' | cut -f1-3 | sort -k1,1 -k2,2n > {output.bed}
+        bcftools view -h {input.vcf} \\
+            | sed -n 's/^##contig=<ID=\\([^,>]*\\),.*length=\\([0-9]*\\).*/\\1\\t\\2/p' > {output.bed}.genome
+        gzip -cdf {input.accessible} | awk '!/^#/' | cut -f1-3 | sort -k1,1 -k2,2n \\
+            | awk -F '\\t' -v OFS='\\t' '
+                NR == FNR {{ len[$1] = $2; order[++n] = $1; next }}
+                !($1 in len) {{ next }}
+                $1 != c {{ if (c != "" && e < len[c]) print c, e, len[c]; c = $1; e = 0; seen[c] = 1 }}
+                $2 > e {{ print c, e, $2 }}
+                $3 > e {{ e = $3 }}
+                END {{
+                    if (c != "" && e < len[c]) print c, e, len[c]
+                    for (i = 1; i <= n; i++) if (!(order[i] in seen)) print order[i], 0, len[order[i]]
+                }}' {output.bed}.genome - > {output.bed}.tmp
+        extra=({input.extra})
+        {{ cat {output.bed}.tmp; for f in ${{extra[@]+"${{extra[@]}}"}}; do gzip -cdf "$f" | awk '!/^#/' | cut -f1-3; done; }} \\
+            | sort -k1,1 -k2,2n > {output.bed}
+        rm {output.bed}.genome {output.bed}.tmp
         """
 
 ## -- VQSR -- ##

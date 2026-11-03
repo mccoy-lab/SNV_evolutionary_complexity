@@ -17,8 +17,7 @@ contigs:
 
 # Regions never used for QC signals (and later, never called)
 resources:
-  encode_blacklist_repo: "https://github.com/Boyle-Lab/Blacklist.git"
-  encode_blacklist_commit: "61a04d2c5e49341d76735d485c61f0d1177d08a8"
+  strict_mask_url: "https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/working/20160622_genome_mask_GRCh38/StrictMask/20160622.allChr.mask.bed"   # BED of accessible bases; everything else is masked
   tgp_pon_url: "https://storage.googleapis.com/gatk-best-practices/somatic-hg38"
   gatk_bundle_url: "https://storage.googleapis.com/gcp-public-data--broad-references/hg38/v0"
 
@@ -44,7 +43,7 @@ vqsr:
       dbsnp:    {file: Homo_sapiens_assembly38.dbsnp138.vcf,                                  index: Homo_sapiens_assembly38.dbsnp138.vcf.idx,                                  known: true,  training: false, truth: false, prior: 2}
   tranches: [100.0, 99.95, 99.9, 99.8, 99.7, 99.6, 99.5, 99.0, 90.0]
 
-# Extra BED files masked alongside the ENCODE blacklist (segdups, low mappability, centromeres, ...)
+# Extra BED files masked alongside the regions outside the 1000G strict mask (regions to exclude, not keep)
 site_masks:
   extra_beds: []
 
