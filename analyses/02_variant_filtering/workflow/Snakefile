@@ -183,7 +183,7 @@ rule site_mask_bed:
         vcf = config["vcfs"]["joint"].format(vcf_dir=DONOR_VCF_DIR[DONORS[0]], donor=DONORS[0]),
         extra = config["site_masks"]["extra_beds"]
     output:
-        bed = "resources/site_mask.bed"
+        bed = "results/site_mask.bed"
     conda:
         "envs/bcftools.yaml"
     shell:
