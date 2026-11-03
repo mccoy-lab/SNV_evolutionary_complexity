@@ -23,21 +23,27 @@ shell.prefix("set -euo pipefail;")
 pathlib.Path("logs/").mkdir(parents=True, exist_ok=True)
 
 #--- FUNCTIONS ---#
-# donor -> vcf_dir, across all datasets (donor names must be unique)
+# donor -> vcf_dir and dataset, across all datasets (donor names must be unique)
 DONOR_VCF_DIR = {}
-for dataset in config["datasets"].values():
+DONOR_DATASET = {}
+for dataset_name, dataset in config["datasets"].items():
     for donor in dataset["donors"]:
         if donor in DONOR_VCF_DIR:
             raise ValueError(f"Donor '{donor}' appears in more than one dataset")
         DONOR_VCF_DIR[donor] = dataset["vcf_dir"]
+        DONOR_DATASET[donor] = dataset_name
 DONORS = list(DONOR_VCF_DIR)
 
 OUT = config["output_dir"]
 GATK_BUNDLE = "resources/gatk_bundle"
+ASCAT_REFS = "resources/ascat"
+ASCAT_CHROMS = [str(c) for c in range(1, 23)] + ["X"]
 
 wildcard_constraints:
     donor = "|".join(DONORS),
-    mode = "snp|indel"
+    mode = "snp|indel",
+    sample = "[^/]+",
+    chrom = "|".join(ASCAT_CHROMS)
 
 def joint_vcf(wildcards):
     return config["vcfs"]["joint"].format(vcf_dir=DONOR_VCF_DIR[wildcards.donor], donor=wildcards.donor)
@@ -53,20 +59,59 @@ def vqsr_resource_args(wildcards):
         args.append(f"--resource:{name},{flags},prior={r['prior']} {GATK_BUNDLE}/{r['file']}")
     return " ".join(args)
 
+def donor_config(donor):
+    return config["datasets"][DONOR_DATASET[donor]]["donors"][donor]
+
+def bam_path(donor, sample):
+    return config["bams"].format(bam_dir=config["datasets"][DONOR_DATASET[donor]]["bam_dir"], donor=donor, sample=sample)
+
+def ascat_settings(donor):
+    # global ascat settings with the donor's mode/normal overrides. Matched mode needs ascat.normal set to one or
+    # more of the donor's normals; several are pooled into one normal named <donor>_pooled_normal.
+    settings = {**config["ascat"], "normal": None, **(donor_config(donor).get("ascat") or {})}
+    if settings["mode"] not in ("matched", "unmatched"):
+        raise ValueError(f"ascat mode for {donor} must be 'matched' or 'unmatched'")
+    if settings["mode"] == "unmatched":
+        settings["normal_samples"], settings["normal"] = [], None
+        return settings
+    normals = settings["normal"] if isinstance(settings["normal"], list) else [settings["normal"]]
+    if not normals or any(n not in (donor_config(donor).get("normals") or {}) for n in normals):
+        raise ValueError(f"matched ASCAT for {donor} needs ascat.normal set to one or more of its normals")
+    settings["normal_samples"] = normals
+    settings["normal"] = normals[0] if len(normals) == 1 else f"{donor}_pooled_normal"
+    return settings
+
+def ascat_counts(donor, sample):
+    return expand(rules.ascat_allele_counts.output.counts, donor=donor, sample=sample)
+
+def ascat_clone_outputs(kind):
+    # per-clone ASCAT outputs, once ascat_samples has listed the clones
+    def inner(wildcards):
+        clones = open(checkpoints.ascat_samples.get(donor=wildcards.donor).output.clones).read().split()
+        return expand(rules.ascat.output[kind], donor=wildcards.donor, sample=clones)
+    return inner
+
 #--- RULES ---#
 localrules:
     all,
     download_1kgp_pon,
     download_1kgp_strict_mask,
     download_gatk_bundle,
-    site_mask_bed
+    download_ascat_refs,
+    site_mask_bed,
+    ascat_pooled_normal,
+    ascat_loci,
+    ascat_samples,
+    ascat_collect
 
 rule all:
     input:
         "resources/1000g_pon.hg38.vcf.gz",
         "resources/1kgp_strict_mask/20160622.allChr.mask.bed.gz",
         # expand(f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.split.vcf.gz", donor=DONORS)
-        expand(f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.split.vcf.gz", donor="st2")
+        expand(f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.split.vcf.gz", donor="st2"),
+        # expand(f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_regions.tsv", donor=DONORS)
+        expand(f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_regions.tsv", donor="st2")
 
 ## -- setup -- ##
 
@@ -79,6 +124,7 @@ rule download_1kgp_pon:
         url_base = config["resources"]["tgp_pon_url"]
     shell:
         """
+        # -c resumes a partial download
         wget -O {output.vcf} -c {params.url_base}/1000g_pon.hg38.vcf.gz
         wget -O {output.tbi} -c {params.url_base}/1000g_pon.hg38.vcf.gz.tbi
         """
@@ -91,6 +137,7 @@ rule download_1kgp_strict_mask:
         url = config["resources"]["strict_mask_url"]
     shell:
         """
+        # the mask is published uncompressed; stream and gzip it
         wget -O - {params.url} | gzip > {output.bed}
         """
 
@@ -102,7 +149,29 @@ rule download_gatk_bundle:
         url_base = config["resources"]["gatk_bundle_url"]
     shell:
         """
+        # one bundle file per job; the file wildcard is the name in the bundle
         wget -O {output} -c {params.url_base}/{wildcards.file}
+        """
+
+rule download_ascat_refs:
+# ASCAT v3 hg38 WGS references: 1000G loci (no chr prefix) and alleles per chromosome, plus the GC and
+# replication timing correction files
+    output:
+        loci = expand(f"{ASCAT_REFS}/G1000_loci_WGS_hg38/G1000_loci_hg38_chr{{chrom}}.txt", chrom=ASCAT_CHROMS),
+        alleles = expand(f"{ASCAT_REFS}/G1000_alleles_WGS_hg38/G1000_alleles_hg38_chr{{chrom}}.txt", chrom=ASCAT_CHROMS),
+        gc = f"{ASCAT_REFS}/GC_G1000_WGS_hg38/GC_G1000_hg38.txt",
+        rt = f"{ASCAT_REFS}/RT_G1000_WGS_hg38/RT_G1000_hg38.txt"
+    params:
+        url_base = config["resources"]["ascat_refs_url"],
+        dir = ASCAT_REFS
+    shell:
+        """
+        # each Zenodo zip unpacks flat into a directory of the same name; the zips are deleted afterwards
+        for z in G1000_loci_WGS_hg38 G1000_alleles_WGS_hg38 GC_G1000_WGS_hg38 RT_G1000_WGS_hg38; do
+            wget -O {params.dir}/$z.zip "{params.url_base}/$z.zip?download=1"
+            unzip -o -d {params.dir}/$z {params.dir}/$z.zip
+            rm {params.dir}/$z.zip
+        done
         """
 
 rule site_mask_bed:
@@ -119,19 +188,27 @@ rule site_mask_bed:
         "envs/bcftools.yaml"
     shell:
         """
+        # contig lengths (name, length) from the VCF header, in header order
         bcftools view -h {input.vcf} \\
             | sed -n 's/^##contig=<ID=\\([^,>]*\\),.*length=\\([0-9]*\\).*/\\1\\t\\2/p' > {output.bed}.genome
+        # complement of the accessible intervals
         gzip -cdf {input.accessible} | awk '!/^#/' | cut -f1-3 | sort -k1,1 -k2,2n \\
             | awk -F '\\t' -v OFS='\\t' '
+                # first file (genome): contig lengths and header order
                 NR == FNR {{ len[$1] = $2; order[++n] = $1; next }}
+                # accessible intervals on contigs absent from the VCF header are ignored
                 !($1 in len) {{ next }}
+                # new contig: close the previous one from its last accessible end to its length
                 $1 != c {{ if (c != "" && e < len[c]) print c, e, len[c]; c = $1; e = 0; seen[c] = 1 }}
+                # gap before this accessible interval is masked
                 $2 > e {{ print c, e, $2 }}
                 $3 > e {{ e = $3 }}
+                # last contig tail, then contigs with no accessible interval at all
                 END {{
                     if (c != "" && e < len[c]) print c, e, len[c]
                     for (i = 1; i <= n; i++) if (!(order[i] in seen)) print order[i], 0, len[order[i]]
                 }}' {output.bed}.genome - > {output.bed}.tmp
+        # add any extra BEDs (first three columns)
         extra=({input.extra})
         {{ cat {output.bed}.tmp; for f in ${{extra[@]+"${{extra[@]}}"}}; do gzip -cdf "$f" | awk '!/^#/' | cut -f1-3; done; }} \\
             | sort -k1,1 -k2,2n > {output.bed}
@@ -208,6 +285,7 @@ rule vqsr_apply:
         "envs/gatk.yaml"
     shell:
         """
+        # SNP records
         gatk ApplyVQSR \\
             --java-options "-Xmx{params.xmx}m" \\
             -V {input.vcf} \\
@@ -218,6 +296,7 @@ rule vqsr_apply:
             -O {output.tmp} \\
             &> {log}
 
+        # INDEL (and MIXED) records
         gatk ApplyVQSR \\
             --java-options "-Xmx{params.xmx}m" \\
             -V {output.tmp} \\
@@ -274,4 +353,184 @@ rule split_multiallelic:
         """
         bcftools norm -m -any --threads {threads} -O z -o {output.vcf} {input.vcf} 2> {log}
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
+        """
+
+## -- ASCAT -- ##
+# Allele-specific copy number per clone from the BAMs, at 1000G loci outside the site mask. Clones are the
+# samples of the site-filtered VCF minus normals and exclude_libraries. Matched mode uses the donor's
+# ascat.normal; unmatched mode is ASCAT's tumour-only mode.
+
+rule ascat_loci:
+# chr-prefixed loci (BAM contig names) outside the site mask; alleleCounter only counts these. Positions are
+# rewritten as integers (known error: hg38 loci file has chr20:8000000 as 8e+06)
+    input:
+        loci = rules.download_ascat_refs.output.loci,
+        mask = rules.site_mask_bed.output.bed
+    output:
+        loci = expand(f"{ASCAT_REFS}/loci_masked/G1000_loci_hg38_chr{{chrom}}.txt", chrom=ASCAT_CHROMS),
+        summary = f"{ASCAT_REFS}/loci_masked/summary.tsv"
+    params:
+        chroms = ASCAT_CHROMS,
+        src = f"{ASCAT_REFS}/G1000_loci_WGS_hg38/G1000_loci_hg38_chr",
+        dst = f"{ASCAT_REFS}/loci_masked/G1000_loci_hg38_chr"
+    conda:
+        "envs/ascat.yaml"
+    shell:
+        """
+        printf 'chrom\\tloci\\tunmasked\\n' > {output.summary}
+        for chrom in {params.chroms}; do
+            # loci (chrom, 1-based pos) to chr-prefixed BED with integer positions, drop those in the mask,
+            # and back to chrom, pos for alleleCounter
+            awk '{{ printf "chr%s\\t%d\\t%d\\n", $1, $2 - 1, $2 }}' {params.src}$chrom.txt \\
+                | bedtools intersect -v -a - -b {input.mask} | cut -f1,3 > {params.dst}$chrom.txt
+            
+            # loci before and after masking, per chromosome
+            printf '%s\\t%s\\t%s\\n' chr$chrom $(wc -l < {params.src}$chrom.txt) $(wc -l < {params.dst}$chrom.txt) >> {output.summary}
+        done
+        """
+
+checkpoint ascat_samples:
+# Clones for ASCAT. Fails if a configured normal, excluded library, or ASCAT normal is not in the VCF
+    input:
+        vcf = rules.site_filter.output.vcf
+    output:
+        clones = f"{OUT}/{{donor}}/ascat/{{donor}}.ascat_clones.txt"
+    params:
+        normals = lambda wc: " ".join(donor_config(wc.donor).get("normals") or {}),
+        exclude = lambda wc: " ".join(donor_config(wc.donor).get("exclude_libraries") or {}),
+        ascat_normal = lambda wc: " ".join(ascat_settings(wc.donor)["normal_samples"]),
+        bam = lambda wc: bam_path(wc.donor, "__SAMPLE__")
+    log:
+        "logs/ascat/{donor}.samples.log"
+    conda:
+        "envs/ascat.yaml"
+    shell:
+        """
+        exec 2> {log}
+        bcftools query -l {input.vcf} > {output.clones}.all
+        
+        # every configured normal, excluded library and ASCAT normal must be a VCF sample
+        for s in {params.normals} {params.exclude} {params.ascat_normal}; do
+            grep -qxF "$s" {output.clones}.all || {{ echo "$s is configured for {wildcards.donor} but is not in the VCF" >&2; exit 1; }}
+        done
+        
+        # clones: VCF samples (in VCF order) minus normals and excluded libraries
+        awk 'NR == FNR {{ drop[$1]; next }} !($1 in drop)' <(printf '%s\\n' {params.normals} {params.exclude}) {output.clones}.all > {output.clones}
+        rm {output.clones}.all
+        [ -s {output.clones} ] || {{ echo "no clones left for {wildcards.donor}" >&2; exit 1; }}
+        
+        # each clone and ASCAT normal needs a non-empty BAM and an index (sample.bam.bai or sample.bai)
+        template={params.bam:q}
+        for s in $(cat {output.clones}) {params.ascat_normal}; do
+            bam=${{template//__SAMPLE__/$s}}
+            [ -s "$bam" ] || {{ echo "missing BAM: $bam" >&2; exit 1; }}
+            [ -e "$bam.bai" ] || [ -e "${{bam%.bam}}.bai" ] || {{ echo "missing BAM index: $bam" >&2; exit 1; }}
+        done
+        
+        echo "$(wc -l < {output.clones}) clones" >&2
+        """
+
+rule ascat_allele_counts:
+# alleleCounter at the masked loci, one file per chromosome, named as ascat.prepareHTS expects
+    input:
+        bam = lambda wc: bam_path(wc.donor, wc.sample),
+        loci = rules.ascat_loci.output.loci
+    output:
+        counts = expand(f"{OUT}/{{donor}}/ascat/allele_counts/{{sample}}_alleleFrequencies_chr{{chrom}}.txt",
+                        chrom=ASCAT_CHROMS, allow_missing=True)
+    params:
+        chroms = ASCAT_CHROMS,
+        loci = f"{ASCAT_REFS}/loci_masked/G1000_loci_hg38_chr",
+        out = lambda wc: f"{OUT}/{wc.donor}/ascat/allele_counts/{wc.sample}_alleleFrequencies_chr",
+        min_base_qual = config["ascat"]["min_base_qual"],
+        min_map_qual = config["ascat"]["min_map_qual"]
+    threads: 8
+    resources:
+        mem_mb = 8000,
+        runtime = lambda wc, attempt: 240 * attempt
+    log:
+        "logs/ascat/{donor}.{sample}.allele_counts.log"
+    conda:
+        "envs/ascat.yaml"
+    shell:
+        """
+        # one alleleCounter per chromosome
+        printf '%s\\n' {params.chroms} | xargs -P {threads} -I CHR \\
+            alleleCounter -l {params.loci}CHR.txt -b {input.bam} -o {params.out}CHR.txt \\
+                -m {params.min_base_qual} -q {params.min_map_qual} --dense-snps 2> {log}
+        """
+
+ruleorder: ascat_pooled_normal > ascat_allele_counts
+
+rule ascat_pooled_normal:
+# Merge values when multiple normals are present. All normals are counted at the same loci.
+    input:
+        counts = lambda wc: ascat_counts(wc.donor, ascat_settings(wc.donor)["normal_samples"])
+    output:
+        counts = expand(f"{OUT}/{{donor}}/ascat/allele_counts/{{donor}}_pooled_normal_alleleFrequencies_chr{{chrom}}.txt",
+                        chrom=ASCAT_CHROMS, allow_missing=True)
+    params:
+        chroms = ASCAT_CHROMS,
+        normals = lambda wc: [f"{OUT}/{wc.donor}/ascat/allele_counts/{n}_alleleFrequencies_chr" for n in ascat_settings(wc.donor)["normal_samples"]],
+        out = lambda wc: f"{OUT}/{wc.donor}/ascat/allele_counts/{wc.donor}_pooled_normal_alleleFrequencies_chr"
+    shell:
+        """
+        for chrom in {params.chroms}; do
+            # this chromosome's count file from every pooled normal
+            files=()
+            for p in {params.normals}; do files+=("$p$chrom.txt"); done
+            awk -F '\\t' -v OFS='\\t' '
+                # keep the header of the first file only
+                FNR == 1 {{ if (NR == 1) print; next }}
+                # sum Count_A, Count_C, Count_G, Count_T and Good_depth per locus, in first-seen locus order
+                # (the order of the loci file, which prepareHTS relies on)
+                {{ k = $1 OFS $2; if (!(k in seen)) {{ seen[k]; order[++n] = k }}; for (i = 3; i <= 7; i++) sum[k, i] += $i }}
+                END {{ for (j = 1; j <= n; j++) {{ k = order[j]; printf "%s", k; for (i = 3; i <= 7; i++) printf "\\t%d", sum[k, i]; printf "\\n" }} }}
+            ' "${{files[@]}}" > {params.out}$chrom.txt
+        done
+        """
+
+rule ascat:
+# ASCAT fit for one clone (matched or tumour-only), plus its annotated segments; see scripts/ascat.R
+    input:
+        tumour = lambda wc: ascat_counts(wc.donor, wc.sample),
+        normal = lambda wc: ascat_counts(wc.donor, ascat_settings(wc.donor)["normal"]) if ascat_settings(wc.donor)["normal"] else [],
+        alleles = rules.download_ascat_refs.output.alleles,
+        gc = rules.download_ascat_refs.output.gc,
+        rt = rules.download_ascat_refs.output.rt
+    output:
+        segments = f"{OUT}/{{donor}}/ascat/{{sample}}/{{sample}}.cnv_segments.tsv",
+        metrics = f"{OUT}/{{donor}}/ascat/{{sample}}/{{sample}}.ascat_metrics.tsv",
+        rdata = f"{OUT}/{{donor}}/ascat/{{sample}}/{{sample}}.ascat.RData"
+    params:
+        settings = lambda wc: ascat_settings(wc.donor),
+        gender = lambda wc: {"F": "XX", "M": "XY"}[donor_config(wc.donor)["sex"]],
+        tumour_bam = lambda wc: bam_path(wc.donor, wc.sample),
+        normal_bam = lambda wc: ",".join(bam_path(wc.donor, n) for n in ascat_settings(wc.donor)["normal_samples"]),
+        alleles_prefix = f"{ASCAT_REFS}/G1000_alleles_WGS_hg38/G1000_alleles_hg38_chr",
+        loci_prefix = f"{ASCAT_REFS}/loci_masked/G1000_loci_hg38_chr"
+    resources:
+        mem_mb = 16000,
+        runtime = lambda wc, attempt: 120 * attempt
+    log:
+        "logs/ascat/{donor}.{sample}.ascat.log"
+    conda:
+        "envs/ascat.yaml"
+    script:
+        "scripts/ascat.R"
+
+rule ascat_collect:
+# All clones' segments (flag = not copy-neutral) and per-clone fit metrics
+    input:
+        clones = lambda wc: checkpoints.ascat_samples.get(donor=wc.donor).output.clones,
+        segments = ascat_clone_outputs("segments"),
+        metrics = ascat_clone_outputs("metrics")
+    output:
+        regions = f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_regions.tsv",
+        summary = f"{OUT}/{{donor}}/cnv/{{donor}}.ascat_sample_summary.tsv"
+    shell:
+        """
+        # concatenate per-clone tables, keeping only the first header
+        awk 'FNR == 1 && NR != 1 {{ next }} 1' {input.segments} > {output.regions}
+        awk 'FNR == 1 && NR != 1 {{ next }} 1' {input.metrics} > {output.summary}
         """

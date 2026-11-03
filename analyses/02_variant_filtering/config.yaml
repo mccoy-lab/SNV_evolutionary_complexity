@@ -3,6 +3,9 @@ vcfs:
   split:  "{vcf_dir}/{donor}/{donor}.grch38.split.vcf.gz"   # multiallelic records are split to multiple biallelic records
   joint:  "{vcf_dir}/{donor}/{donor}.grch38.vcf.gz"         # multiallelic records
 
+# One indexed BAM per VCF sample (index at <bam>.bai or <bam minus .bam>.bai)
+bams: "{bam_dir}/{donor}/{sample}.bam"
+
 output_dir: results
 
 # Downloaded resources
@@ -10,6 +13,7 @@ resources:
   strict_mask_url: "https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/working/20160622_genome_mask_GRCh38/StrictMask/20160622.allChr.mask.bed"   # BED of accessible bases; everything else is masked
   tgp_pon_url: "https://storage.googleapis.com/gatk-best-practices/somatic-hg38"
   gatk_bundle_url: "https://storage.googleapis.com/gcp-public-data--broad-references/hg38/v0"
+  ascat_refs_url: "https://zenodo.org/records/14008443/files"   # ASCAT v3 hg38 WGS loci, alleles, GC and RT files
 
 # VQSR on the joint (multiallelic) VCF, one model per donor; non-PASS records are removed and the split VCF
 # is regenerated afterwards.
@@ -38,12 +42,32 @@ vqsr:
 site_masks:
   extra_beds: []
 
+# ASCAT parameters
+#   mode = matched:   logR/BAF relative to normal BAMs from the same donor (set per donor with ascat.normal: one library,
+#                     or a list whose allele counts are pooled into one normal)
+#   mode = unmatched: ASCAT tumour-only mode; germline hets predicted with ascat.predictGermlineGenotypes(platform)
+ascat:
+  mode: unmatched                 # default; override per donor with datasets.<dataset>.donors.<donor>.ascat.mode
+  platform: WGS_hg38_50X          # unmatched only; ASCAT's only WGS preset, tuned for >= 50x
+  penalty: 70                     # ascat.aspcf segmentation penalty (ASCAT default for WGS)
+  gamma: 1                        # 1 for sequencing data
+  min_purity: 0.8                 # clones are single-cell derived, so purity should be ~1
+  max_purity: 1.05
+  min_ploidy: 1.5
+  max_ploidy: 4.0
+  min_counts: 10                  # matched only: minimum normal depth at a locus
+  min_base_qual: 20
+  min_map_qual: 35
+  seed: 1
+
 # Dataset paths and libraries
-#   normals:           non-clonal libraries (bulk, buccal), by tissue
+#   normals:           non-clonal libraries (bulk, buccal), by tissue; never run through ASCAT as clones
 #   exclude_libraries: removed entirely by prior evidence
+#   ascat:             optional per-donor overrides of mode, and the normal(s) to use in matched mode
 datasets:
   shortTL:
     vcf_dir: /projects/somatic_evolution/data/schratz_et_al_tert/vcf/total
+    bam_dir: /projects/somatic_evolution/data/schratz_et_al_tert/bams
     donors:
       st0:
         sex: F
@@ -52,6 +76,9 @@ datasets:
           ST0_WB_S1: bulk_blood
           ST0_bulk_S1: bulk_tcell
         exclude_libraries: {}
+        ascat:
+          mode: matched
+          normal: [ST0_Tcell2_S2, ST0_bulk_S1]
       st1:
         sex: M
         normals:
@@ -59,6 +86,9 @@ datasets:
           ST1_WB_S3: bulk_blood
           ST1_bulk_S21: bulk_tcell
         exclude_libraries: {}
+        ascat:
+          mode: matched
+          normal: [ST1_Tcell2_S4, ST1_bulk_S21]
       st2:
         sex: M
         normals:
@@ -66,7 +96,11 @@ datasets:
           ST2_WB_S5: bulk_blood
           ST2_buccal2_S7: buccal
           ST2_bulk_S33: bulk_tcell
+          ST2_BS_S32: buccal
         exclude_libraries: {}
+        ascat:
+          mode: matched
+          normal: [ST2_buccal2_S7, ST2_Tcell2_S6, ST2_bulk_S33, ST2_BS_S32]
       st3:
         sex: M
         normals:
@@ -75,6 +109,9 @@ datasets:
           ST3_Bulk1_S51: bulk_blood
           ST3_Bulk2_S83: bulk_blood
         exclude_libraries: {}
+        ascat:
+          mode: matched
+          normal: [ST3_Buccal1_S50, ST3_Buccal2_S91]
       st4:
         sex: M
         normals:
@@ -82,6 +119,9 @@ datasets:
           ST4_WB_S8: bulk_blood
           ST4_bulk: bulk_tcell
         exclude_libraries: {}
+        ascat:
+          mode: matched
+          normal: [ST4_Tcell2_S9, ST4_bulk]
       st5:
         sex: M
         normals:
@@ -90,8 +130,12 @@ datasets:
           ST5_Tcell1: bulk_tcell
           ST5_Tcell2: bulk_tcell
         exclude_libraries: {}
+        ascat:
+          mode: matched
+          normal: [ST5_Tcell1, ST5_Tcell2]
   longTL:
     vcf_dir: /projects/somatic_evolution/data/deboy_et_al_2023_pot1/vcfs
+    bam_dir: /projects/somatic_evolution/data/deboy_et_al_2023_pot1
     donors:
       pot1A:
         sex: M
