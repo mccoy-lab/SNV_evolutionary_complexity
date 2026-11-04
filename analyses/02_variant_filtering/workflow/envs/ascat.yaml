@@ -8,3 +8,4 @@ dependencies:
   - bedtools
   - bcftools
   - r-data.table
+  - samtools

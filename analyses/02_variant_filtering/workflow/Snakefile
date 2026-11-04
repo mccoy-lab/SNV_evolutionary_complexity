@@ -65,6 +65,13 @@ def donor_config(donor):
 def bam_path(donor, sample):
     return config["bams"].format(bam_dir=config["datasets"][DONOR_DATASET[donor]]["bam_dir"], donor=donor, sample=sample)
 
+def bam_index(donor, sample):
+    bam = bam_path(donor, sample)
+    for bai in (bam + ".bai", bam.removesuffix(".bam") + ".bai"):
+        if os.path.exists(bai):
+            return bai
+    return bam + ".bai"
+
 def ascat_settings(donor):
     # global ascat settings with the donor's mode/normal overrides. Matched mode needs ascat.normal set to one or
     # more of the donor's normals; several are pooled into one normal named <donor>_pooled_normal.
@@ -419,21 +426,41 @@ checkpoint ascat_samples:
         rm {output.clones}.all
         [ -s {output.clones} ] || {{ echo "no clones left for {wildcards.donor}" >&2; exit 1; }}
         
-        # each clone and ASCAT normal needs a non-empty BAM and an index (sample.bam.bai or sample.bai)
+        # each clone and ASCAT normal needs a non-empty BAM
         template={params.bam:q}
         for s in $(cat {output.clones}) {params.ascat_normal}; do
             bam=${{template//__SAMPLE__/$s}}
             [ -s "$bam" ] || {{ echo "missing BAM: $bam" >&2; exit 1; }}
-            [ -e "$bam.bai" ] || [ -e "${{bam%.bam}}.bai" ] || {{ echo "missing BAM index: $bam" >&2; exit 1; }}
         done
         
         echo "$(wc -l < {output.clones}) clones" >&2
+        """
+
+rule bam_index:
+    input:
+        bam = "{bam}.bam"
+    output:
+        bai = "{bam}.bam.bai"
+    wildcard_constraints:
+        bam = ".+"
+    threads: 4
+    resources:
+        mem_mb = 4000,
+        runtime = lambda wc, attempt: 60 * attempt
+    log:
+        "logs/bam_index/{bam}.log"
+    conda:
+        "envs/ascat.yaml"
+    shell:
+        """
+        samtools index -@ {threads} {input.bam} 2> {log}
         """
 
 rule ascat_allele_counts:
 # alleleCounter at the masked loci, one file per chromosome, named as ascat.prepareHTS expects
     input:
         bam = lambda wc: bam_path(wc.donor, wc.sample),
+        bai = lambda wc: bam_index(wc.donor, wc.sample),
         loci = rules.ascat_loci.output.loci
     output:
         counts = expand(f"{OUT}/{{donor}}/ascat/allele_counts/{{sample}}_alleleFrequencies_chr{{chrom}}.txt",
