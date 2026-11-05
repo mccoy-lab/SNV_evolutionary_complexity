@@ -5,10 +5,9 @@
 # mode = unmatched: ASCAT tumour-only mode (no normal BAM); germline hets predicted with ascat.predictGermlineGenotypes
 # Allele counts come from the ascat_allele_counts rule, so prepareHTS skips alleleCounter.
 #
-# segments: one row per ASCAT segment, BED-like (0-based start, chr-prefixed); state is relative to the clone's
-#   rounded ploidy (half of it on chrX in males): gain, loss, cnloh (all copies from one allele), imbalance
-#   (unequal alleles at baseline copy number, ploidy >= 3 only) or neutral; flag = state != neutral
-# metrics:  ascat.metrics plus mode, normal, median locus depth, fit_ok and nonaberrant
+# segments: one row per aspcf segment, BED-like (0-based start, chr-prefixed), with its logR and BAF evidence;
+#   flag = strong evidence of a copy-number change
+# metrics:  ascat.metrics plus mode, normal, median locus depth, baf_used, fit_ok, nonaberrant and flagged totals
 
 ## setup: send R output and messages (ASCAT prints progress with both) to the rule's log
 log <- file(snakemake@log[[1]], open = "wt")
@@ -93,69 +92,108 @@ ascat.output <- ascat.runAscat(
 qc <- ascat.metrics(ascat.bc, ascat.output)
 save(ascat.bc, ascat.output, qc, file = snakemake@output$rdata)
 
-## segments, annotated with loci counts, mean corrected logR, mirrored BAF at germline hets, and state
-fit_ok <- !(sample %in% ascat.output$failedarrays) && !is.null(ascat.output$segments)
-seg <- if (fit_ok) ascat.output$segments else
-    data.frame(sample = character(), 
-               chr = character(), 
-               startpos = integer(), 
-               endpos = integer(), 
-               nMajor = integer(), 
-               nMinor = integer()
-               )
-# Per-locus values: position, corrected logR, whether the locus is a germline het (the loci aspcf segmented
-# BAF at), and BAF mirrored around 0.5 so both alleles read the same way. in_seg: the loci inside each segment
+## evidence segments
+# Segments follow aspcf's breakpoints (wherever segmented logR or segmented BAF changes)
+m <- s$mask
 pos <- ascat.bc$SNPpos
+chr <- as.character(pos[, 1])
+loc <- pos[, 2]
 logr <- ascat.bc$Tumor_LogR[, 1]
-hets <- rownames(ascat.bc$Tumor_BAF_segmented[[1]])
-het <- rownames(pos) %in% hets
-baf <- abs(ascat.bc$Tumor_BAF[, 1] - 0.5) + 0.5
-in_seg <- lapply(seq_len(nrow(seg)), function(i)
-    which(pos[, 1] == seg$chr[i] & pos[, 2] >= seg$startpos[i] & pos[, 2] <= seg$endpos[i]))
+baf <- abs(ascat.bc$Tumor_BAF[, 1] - 0.5) + 0.5            # mirrored, so both alleles read the same way
+het_seg <- ascat.bc$Tumor_BAF_segmented[[1]]                # segmented BAF at the germline hets only
+het <- rownames(pos) %in% rownames(het_seg)
 
-# State against the expected copy number
+# Segment ids: a new segment starts at each chromosome, and wherever segmented logR or segmented BAF changes
+# (segmented BAF is carried over the non-het loci between hets)
+baf_seg <- rep(NA_real_, length(chr))
+baf_seg[match(rownames(het_seg), rownames(pos))] <- het_seg[, 1]
+baf_seg <- ave(baf_seg, chr, FUN = function(v) if (all(is.na(v))) v else nafill(nafill(v, "locf"), "nocb"))
+key <- paste(chr, ascat.bc$Tumor_LogR_segmented[, 1], baf_seg)
+id <- cumsum(c(TRUE, key[-1] != key[-length(key)]))
+
+# Depth at each locus (column 7 of alleleCounter output is Good_depth), and the mean mirrored BAF a true het at
+# that depth shows from sampling noise alone: 0.5 + E|k/d - 0.5| with k ~ Binomial(d, 0.5).
+cnt <- rbindlist(lapply(snakemake@input$tumour, fread, select = c(1, 2, 7), col.names = c("chr", "pos", "depth")))
+median_depth <- median(cnt$depth)
+depth <- cnt$depth[match(rownames(pos), paste(sub("^chr", "", cnt$chr), cnt$pos, sep = "_"))]
+noise_baf <- function(d) vapply(d, function(n) { k <- 0:n; 0.5 + sum(dbinom(k, n, 0.5) * abs(k / n - 0.5)) }, 0)
+depths <- sort(unique(depth[het & !is.na(depth) & depth > 0]))
+expected <- noise_baf(depths)[match(depth, depths)]
+
+# One row per segment
+seg <- data.table(id, chr, loc, logr, baf, het, expected)[, .(
+    chr = chr[1], start = min(loc) - 1, end = max(loc), n_loci = .N, n_het_loci = sum(het),
+    mean_logr = mean(logr, na.rm = TRUE),
+    mean_baf = if (any(het)) mean(baf[het], na.rm = TRUE) else NA_real_,
+    expected_baf = if (any(het)) mean(expected[het], na.rm = TRUE) else NA_real_), by = id]
+baseline_logr <- ifelse(seg$chr == "X" & gender == "XY", median(logr[chr == "X"], na.rm = TRUE),
+                        median(logr[chr != "X"], na.rm = TRUE))
+seg[, logr_shift := mean_logr - baseline_logr]
+seg[, baf_excess := mean_baf - expected_baf]
+
+# Evidence and flag
+baf_used <- median_depth >= m$min_depth
+big <- seg$n_loci >= m$min_loci & seg$end - seg$start >= m$min_size
+ev_logr <- big & abs(seg$logr_shift) >= m$min_abs_logr
+ev_baf <- big & baf_used & seg$n_het_loci >= m$min_het_loci & !is.na(seg$baf_excess) & seg$baf_excess >= m$baf_margin
+seg[, evidence := fifelse(ev_logr & ev_baf, "logr+baf", fifelse(ev_logr, "logr", fifelse(ev_baf, "baf", "none")))]
+seg[, flag := evidence != "none"]
+
+## ASCAT copy number, when the fit worked: the ASCAT segment containing each segment's midpoint, and its state
+# relative to the clone's rounded ploidy: gain, loss, cnloh, imbalance, (unequal alleles at baseline copy number,
+# ploidy >= 3 only) or neutral
+fit_ok <- !(sample %in% ascat.output$failedarrays) && NROW(ascat.output$segments) > 0
+a <- if (fit_ok) ascat.output$segments else data.frame(chr = character(), startpos = numeric(), endpos = numeric(),
+                                                       nMajor = integer(), nMinor = integer())
+mid <- (seg$start + 1 + seg$end) / 2
+hit <- vapply(seq_len(nrow(seg)), function(j)
+    which(a$chr == seg$chr[j] & a$startpos <= mid[j] & a$endpos >= mid[j])[1], 0L)
+nMajor <- a$nMajor[hit]
+nMinor <- a$nMinor[hit]
 ploidy <- if (fit_ok) round(ascat.output$ploidy[[sample]]) else NA
-baseline <- ifelse(seg$chr == "X" & gender == "XY", ploidy / 2, ploidy)
-total <- seg$nMajor + seg$nMinor
-state <- ifelse(total > baseline, "gain",
-         ifelse(total < baseline, "loss",
-         ifelse(seg$nMinor == 0 & baseline >= 2, "cnloh",
-         ifelse(seg$nMajor != seg$nMinor & baseline >= 2, "imbalance", "neutral"))))
+expected_cn <- ifelse(seg$chr == "X" & gender == "XY", ploidy / 2, ploidy)
+total <- nMajor + nMinor
+state <- ifelse(total > expected_cn, "gain",
+         ifelse(total < expected_cn, "loss",
+         ifelse(nMinor == 0 & expected_cn >= 2, "cnloh",
+         ifelse(nMajor != nMinor & expected_cn >= 2, "imbalance", "neutral"))))
 
-# One row per segment. ASCAT's startpos/endpos are the first and last loci (1-based).
-# chromosomes get the chr prefix used by the VCFs
+# BED-like (0-based start), chr-prefixed like the VCFs
 segments <- data.frame(
-    chrom = sprintf("chr%s", seg$chr), 
-    start = seg$startpos - 1, 
-    end = seg$endpos, 
-    sample = rep(sample, nrow(seg)),
-    nMajor = seg$nMajor, 
-    nMinor = seg$nMinor, 
-    total_cn = total, 
-    state = state, 
-    flag = state != "neutral",
-    n_loci = vapply(in_seg, length, 0L),
-    n_het_loci = vapply(in_seg, function(j) sum(het[j]), 0L),
-    mean_logr = round(vapply(in_seg, function(j) mean(logr[j], na.rm = TRUE), 0), 4),
-    mean_baf = round(vapply(in_seg, function(j) if (any(het[j])) mean(baf[j][het[j]], na.rm = TRUE) else NA_real_, 0), 4),
-    purity = rep(if (fit_ok) round(ascat.output$purity[[sample]], 4) else NA, nrow(seg)),
-    ploidy = rep(if (fit_ok) round(ascat.output$ploidy[[sample]], 4) else NA, nrow(seg)),
-    mode = rep(s$mode, nrow(seg))
+    chrom = sprintf("chr%s", seg$chr),
+    start = seg$start,
+    end = seg$end,
+    sample = sample,
+    n_loci = seg$n_loci,
+    n_het_loci = seg$n_het_loci,
+    mean_logr = round(seg$mean_logr, 4),
+    logr_shift = round(seg$logr_shift, 4),
+    mean_baf = round(seg$mean_baf, 4),
+    expected_baf = round(seg$expected_baf, 4),
+    baf_excess = round(seg$baf_excess, 4),
+    evidence = seg$evidence,
+    flag = seg$flag,
+    nMajor = nMajor,
+    nMinor = nMinor,
+    total_cn = total,
+    ascat_state = state,
+    purity = if (fit_ok) round(ascat.output$purity[[sample]], 4) else NA,
+    ploidy = if (fit_ok) round(ascat.output$ploidy[[sample]], 4) else NA,
+    mode = s$mode
 )
 fwrite(segments, snakemake@output$segments, sep = "\t", na = "NA", quote = FALSE, scipen = 50)
 
-## per-clone metrics; median depth over all counted loci (column 7 of alleleCounter output is Good_depth)
-# ascat.metrics columns follow the pipeline's own: mode, the normal libraries used (comma-separated if pooled),
-# median depth, whether the fit succeeded, and whether ASCAT found the clone non-aberrant
-depth <- unlist(lapply(snakemake@input$tumour, function(f) fread(f, select = 7)[[1]]))
+## per-clone metrics
 qc <- cbind(sample = sample, mode = s$mode, normal = if (matched) paste(unlist(s$normal_samples), collapse = ",") else NA,
-            median_depth = median(depth), fit_ok = fit_ok,
+            median_depth = median_depth, baf_used = baf_used, fit_ok = fit_ok,
             nonaberrant = sample %in% ascat.output$nonaberrantarrays,
+            n_segments = nrow(segments), n_flagged = sum(segments$flag),
+            flagged_mb = round(sum((segments$end - segments$start)[segments$flag]) / 1e6, 2),
             qc[, setdiff(colnames(qc), "sample"), drop = FALSE])
 fwrite(qc, snakemake@output$metrics, sep = "\t", na = "NA", quote = FALSE, scipen = 50)
-# Low depth weakens tumour-only germline prediction, so unmatched clones below 30x get a warning in the log
-if (matched || median(depth) >= 30) {
-    message(sprintf("%s: median depth %.0f", sample, median(depth)))
-} else {
-    message(sprintf("WARNING %s: median depth %.0f; the %s preset is tuned for >= 50x", sample, median(depth), s$platform))
-}
+
+# Log notes: low depth (tumour-only germline prediction is tuned for >= 50x) and failed fits
+message(sprintf("%s: median depth %.0f; %d of %d segments flagged", sample, median_depth, sum(segments$flag), nrow(segments)))
+if (!baf_used) message(sprintf("WARNING %s: median depth below %d, so segments are flagged on logR only", sample, m$min_depth))
+if (!matched && median_depth < 30) message(sprintf("WARNING %s: the %s preset is tuned for >= 50x", sample, s$platform))
+if (!fit_ok) message(sprintf("WARNING %s: ASCAT found no purity/ploidy fit; flags use the aspcf segments only", sample))

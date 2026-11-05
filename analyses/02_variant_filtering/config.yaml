@@ -59,6 +59,15 @@ ascat:
   min_base_qual: 20
   min_map_qual: 35
   seed: 1
+  mask:                           # evidence an aspcf segment needs to be flagged for masking (independent of the fit)
+    min_loci: 300                 # size, in ASCAT loci
+    min_size: 1000000             # and in bp
+    min_abs_logr: 0.15            # gain/loss: |mean logR - the clone's baseline logR|
+    min_het_loci: 50              # BAF evidence needs at least this many germline hets in the segment
+    baf_margin: 0.25              # BAF evidence: mean mirrored BAF above what depth alone gives at true hets. Set for
+                                  # near-complete allelic loss (cnLOH/LOH, ~0.35-0.4 above); gains/losses are caught by
+                                  # logR. Tumour-only het prediction alone inflates BAF by up to ~0.13 in 1-4 Mb segments
+    min_depth: 20                 # clones with a lower median depth are flagged on logR only
 
 # Dataset paths and libraries
 #   normals:           non-clonal libraries (bulk, buccal), by tissue; never run through ASCAT as clones
