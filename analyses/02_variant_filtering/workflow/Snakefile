@@ -91,10 +91,17 @@ def ascat_settings(donor):
 def ascat_counts(donor, sample):
     return expand(rules.ascat_allele_counts.output.counts, donor=donor, sample=sample)
 
-def ascat_clone_outputs(kind):
-    # per-clone ASCAT outputs, once ascat_samples has listed the clones
+def coverage_outputs(kind):
+    # per-clone coverage outputs, once ascat_samples has listed the clones
     def inner(wildcards):
         clones = open(checkpoints.ascat_samples.get(donor=wildcards.donor).output.clones).read().split()
+        return expand(rules.library_coverage.output[kind], donor=wildcards.donor, sample=clones)
+    return inner
+
+def ascat_clone_outputs(kind):
+    # per-clone ASCAT outputs for the clones that pass the coverage filter, once coverage_collect has listed them
+    def inner(wildcards):
+        clones = open(checkpoints.coverage_collect.get(donor=wildcards.donor).output.passed).read().split()
         return expand(rules.ascat.output[kind], donor=wildcards.donor, sample=clones)
     return inner
 
@@ -109,16 +116,18 @@ localrules:
     ascat_pooled_normal,
     ascat_loci,
     ascat_samples,
-    ascat_collect
+    ascat_collect,
+    coverage_accessible,
+    coverage_collect
 
 rule all:
     input:
         "resources/1000g_pon.hg38.vcf.gz",
         "resources/1kgp_strict_mask/20160622.allChr.mask.bed.gz",
-        # expand(f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.split.vcf.gz", donor=DONORS)
-        expand(f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.split.vcf.gz", donor="st2"),
         # expand(f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_regions.tsv", donor=DONORS)
-        expand(f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_regions.tsv", donor="st2")
+        expand(f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_regions.tsv", donor="st2"),
+        # expand(f"{OUT}/{{donor}}/coverage_filter/{{donor}}.grch38.coverage_filter.split.vcf.gz", donor=DONORS)
+        expand(f"{OUT}/{{donor}}/coverage_filter/{{donor}}.grch38.coverage_filter.split.vcf.gz", donor="st2")
 
 ## -- setup -- ##
 
@@ -340,20 +349,124 @@ rule site_filter:
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
         """
 
-rule split_multiallelic:
-# Regenerate the split VCF from the filtered joint VCF
+## -- Library coverage -- ##
+
+rule coverage_accessible:
+# Autosomal bases (chr1-chr22)
+    input:
+        vcf = rules.site_mask_bed.input.vcf,
+        mask = rules.site_mask_bed.output.bed
+    output:
+        bed = "results/coverage_accessible.bed"
+    conda:
+        "envs/coverage.yaml"
+    shell:
+        """
+        # autosomes as whole-contig intervals from the VCF header, minus the site mask
+        bcftools view -h {input.vcf} \\
+            | sed -n 's/^##contig=<ID=\\([^,>]*\\),.*length=\\([0-9]*\\).*/\\1\\t0\\t\\2/p' \\
+            | awk '$1 ~ /^chr([1-9]|1[0-9]|2[0-2])$/' \\
+            | bedtools subtract -a - -b {input.mask} > {output.bed}
+        """
+
+rule library_coverage:
+# mosdepth over the accessible autosomal bases only. Mosdepth's default flag filter drops unmapped, secondary, QC-fail
+# and duplicate reads, and overlapping mates are counted once.
+    input:
+        bam = lambda wc: bam_path(wc.donor, wc.sample),
+        bai = lambda wc: bam_index(wc.donor, wc.sample),
+        bed = rules.coverage_accessible.output.bed
+    output:
+        dist = f"{OUT}/{{donor}}/coverage/{{sample}}/{{sample}}.mosdepth.region.dist.txt",
+        summary = f"{OUT}/{{donor}}/coverage/{{sample}}/{{sample}}.mosdepth.summary.txt"
+    params:
+        prefix = f"{OUT}/{{donor}}/coverage/{{sample}}/{{sample}}",
+        mapq = config["coverage"]["min_mapq"]
+    threads: 4
+    resources:
+        mem_mb = 4000,
+        runtime = lambda wc, attempt: 120 * attempt
+    log:
+        "logs/coverage/{donor}.{sample}.log"
+    conda:
+        "envs/coverage.yaml"
+    shell:
+        """
+        mosdepth --threads {threads} \
+            --no-per-base \
+            --by {input.bed} \
+            --mapq {params.mapq} \
+            {params.prefix} \
+            {input.bam} 2> {log}
+        """
+
+checkpoint coverage_collect:
+# Per-clone coverage table; ASCAT runs only on clones that pass this filter
+    input:
+        accessible = rules.coverage_accessible.output.bed,
+        dist = coverage_outputs("dist"),
+        summary = coverage_outputs("summary")
+    output:
+        table = f"{OUT}/{{donor}}/coverage/{{donor}}.library_coverage.tsv",
+        drop = f"{OUT}/{{donor}}/coverage/{{donor}}.coverage_drop.txt",
+        passed = f"{OUT}/{{donor}}/coverage/{{donor}}.coverage_pass.txt"
+    params:
+        cfg = config["coverage"]
+    log:
+        "logs/coverage/{donor}.collect.log"
+    script:
+        "scripts/coverage_filter.py"
+
+rule coverage_filter_vcf:
+# Filter the VQSR + masked joint (multiallelic) VCF to remove clones that failed the coverage filter,
+# every normal, and exclude_libraries. ALT alleles no longer seen in any remaining genotype are trimmed, and records
+# with no ALT allele left are dropped; AC/AN are recomputed for the remaining samples.
     input:
         vcf = rules.site_filter.output.vcf,
-        tbi = rules.site_filter.output.tbi
+        tbi = rules.site_filter.output.tbi,
+        drop = rules.coverage_collect.output.drop
     output:
-        vcf = f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.split.vcf.gz",
-        tbi = f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.split.vcf.gz.tbi"
+        vcf = f"{OUT}/{{donor}}/coverage_filter/{{donor}}.grch38.coverage_filter.vcf.gz",
+        tbi = f"{OUT}/{{donor}}/coverage_filter/{{donor}}.grch38.coverage_filter.vcf.gz.tbi"
+    threads: 4
+    resources:
+        mem_mb = 8000,
+        runtime = lambda wc, attempt: 120 * attempt
+    params:
+        exclude = lambda wc: " ".join([*(donor_config(wc.donor).get("normals") or {}),
+                                       *(donor_config(wc.donor).get("exclude_libraries") or {})])
+    log:
+        "logs/coverage/{donor}.filter_vcf.log"
+    conda:
+        "envs/coverage.yaml"
+    shell:
+        """
+        # samples to remove: failing clones, normals and exclude_libraries (ascat_samples checked they are in the VCF)
+        {{ cat {input.drop}; printf '%s\\n' {params.exclude}; }} | awk 'NF' | sort -u > {output.vcf}.drop
+        
+        # sample exclusion only if there is any (an empty -S ^ list is an error)
+        drop=()
+        [ -s {output.vcf}.drop ] && drop=(-S ^{output.vcf}.drop)
+        bcftools view ${{drop[@]+"${{drop[@]}}"}} --trim-alt-alleles -c 1 --threads {threads} -Oz -o {output.vcf} {input.vcf} 2> {log}
+        bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
+        echo "removed $(wc -l < {output.vcf}.drop) samples: $(tr '\\n' ' ' < {output.vcf}.drop)" >> {log}
+        rm {output.vcf}.drop
+        """
+
+rule split_multiallelic:
+# Split the coverage-filtered joint VCF into biallelic records in prep for site-level filtering
+    input:
+        vcf = rules.coverage_filter_vcf.output.vcf,
+        tbi = rules.coverage_filter_vcf.output.tbi
+    output:
+        vcf = f"{OUT}/{{donor}}/coverage_filter/{{donor}}.grch38.coverage_filter.split.vcf.gz",
+        tbi = f"{OUT}/{{donor}}/coverage_filter/{{donor}}.grch38.coverage_filter.split.vcf.gz.tbi"
     threads: 4
     resources:
         mem_mb = 16000,
         runtime = lambda wc, attempt: 120 * attempt
     log:
-        "logs/site_filter/{donor}.split.log"
+        "logs/coverage/{donor}.split.log"
     conda:
         "envs/bcftools.yaml"
     shell:
@@ -363,9 +476,7 @@ rule split_multiallelic:
         """
 
 ## -- ASCAT -- ##
-# Allele-specific copy number per clone from the BAMs, at 1000G loci outside the site mask. Clones are the
-# samples of the site-filtered VCF minus normals and exclude_libraries. Matched mode uses the donor's
-# ascat.normal; unmatched mode is ASCAT's tumour-only mode.
+# Allele-specific copy number per clone from the BAMs, at 1000G loci outside the site mask.
 
 rule ascat_loci:
 # chr-prefixed loci (BAM contig names) outside the site mask; alleleCounter only counts these. Positions are
@@ -397,7 +508,6 @@ rule ascat_loci:
         """
 
 checkpoint ascat_samples:
-# Clones for ASCAT. Fails if a configured normal, excluded library, or ASCAT normal is not in the VCF
     input:
         vcf = rules.site_filter.output.vcf
     output:
@@ -548,7 +658,7 @@ rule ascat:
 
 rule ascat_collect:
     input:
-        clones = lambda wc: checkpoints.ascat_samples.get(donor=wc.donor).output.clones,
+        clones = lambda wc: checkpoints.coverage_collect.get(donor=wc.donor).output.passed,
         segments = ascat_clone_outputs("segments"),
         metrics = ascat_clone_outputs("metrics")
     output:
@@ -558,9 +668,14 @@ rule ascat_collect:
         "logs/ascat/{donor}.collect.log"
     shell:
         """
-        # concatenate per-clone tables, keeping only the first header
-        awk 'FNR == 1 && NR != 1 {{ next }} 1' {input.segments} > {output.regions}
-        awk 'FNR == 1 && NR != 1 {{ next }} 1' {input.metrics} > {output.summary}
+        # concatenate per-clone tables, keeping only the first header (empty if no clone passed the coverage filter)
+        if [ -s {input.clones} ]; then
+            awk 'FNR == 1 && NR != 1 {{ next }} 1' {input.segments} > {output.regions}
+            awk 'FNR == 1 && NR != 1 {{ next }} 1' {input.metrics} > {output.summary}
+        else
+            : > {output.regions}
+            : > {output.summary}
+        fi
         
         # per-clone notes, by column name: no fit, BAF unused, and the flagged totals
         awk -F '\\t' '

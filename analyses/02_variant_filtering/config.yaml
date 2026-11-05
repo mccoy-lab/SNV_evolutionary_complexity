@@ -15,8 +15,7 @@ resources:
   gatk_bundle_url: "https://storage.googleapis.com/gcp-public-data--broad-references/hg38/v0"
   ascat_refs_url: "https://zenodo.org/records/14008443/files"   # ASCAT v3 hg38 WGS loci, alleles, GC and RT files
 
-# VQSR on the joint (multiallelic) VCF, one model per donor; non-PASS records are removed and the split VCF
-# is regenerated afterwards.
+# VQSR on the joint (multiallelic) VCF, one model per donor; non-PASS records are removed.
 # Resource files are downloaded from gatk_bundle_url into resources/gatk_bundle/.
 vqsr:
   snp:
@@ -68,6 +67,11 @@ ascat:
                                   # near-complete allelic loss (cnLOH/LOH, ~0.35-0.4 above); gains/losses are caught by
                                   # logR. Tumour-only het prediction alone inflates BAF by up to ~0.13 in 1-4 Mb segments
     min_depth: 20                 # clones with a lower median depth are flagged on logR only
+
+# Library coverage filter. Depth is measured over autosomal bases outside the site mask; ASCAT run on clones that pass
+coverage:
+  min_mapq: 20                    # reads below this MAPQ are not counted
+  min_median_depth: 10            # placeholder: set from the distribution across libraries
 
 # Dataset paths and libraries
 #   normals:           non-clonal libraries (bulk, buccal), by tissue; never run through ASCAT as clones
