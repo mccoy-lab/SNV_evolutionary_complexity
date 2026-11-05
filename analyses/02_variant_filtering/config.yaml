@@ -14,6 +14,7 @@ resources:
   tgp_pon_url: "https://storage.googleapis.com/gatk-best-practices/somatic-hg38"
   gatk_bundle_url: "https://storage.googleapis.com/gcp-public-data--broad-references/hg38/v0"
   ascat_refs_url: "https://zenodo.org/records/14008443/files"   # ASCAT v3 hg38 WGS loci, alleles, GC and RT files
+  cytoband_url: "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/cytoBand.txt.gz"   # centromeres, for chromosome arms
 
 # VQSR on the joint (multiallelic) VCF, one model per donor; non-PASS records are removed.
 # Resource files are downloaded from gatk_bundle_url into resources/gatk_bundle/.
@@ -72,6 +73,13 @@ ascat:
 coverage:
   min_mapq: 20                    # reads below this MAPQ are not counted
   min_median_depth: 8             # median depth required to be kept for ASCAT+
+
+# Arm-level CNA mask. From the ASCAT evidence segments (ascat.mask), per clone and chromosome arm:
+#   segmented span: the part of the arm covered by any aspcf segment 
+#   flagged frac:   the part of the segmented span covered by flagged segments
+cna_mask:
+  min_arm_frac: 0.8               # flagged share of the arm's segmented span
+  min_segmented_frac: 0.5         # an arm is assessable when segments cover at least this share of its length
 
 # Dataset paths and libraries
 #   normals:           non-clonal libraries (bulk, buccal), by tissue; never run through ASCAT as clones

@@ -118,7 +118,10 @@ localrules:
     ascat_samples,
     ascat_collect,
     coverage_accessible,
-    coverage_collect
+    coverage_collect,
+    download_cytoband,
+    chrom_arms,
+    arm_cna
 
 rule all:
     input:
@@ -126,8 +129,8 @@ rule all:
         "resources/1kgp_strict_mask/20160622.allChr.mask.bed.gz",
         # expand(f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_regions.tsv", donor=DONORS)
         expand(f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_regions.tsv", donor="st2"),
-        # expand(f"{OUT}/{{donor}}/coverage_filter/{{donor}}.grch38.coverage_filter.split.vcf.gz", donor=DONORS)
-        expand(f"{OUT}/{{donor}}/coverage_filter/{{donor}}.grch38.coverage_filter.split.vcf.gz", donor="st2")
+        # expand(f"{OUT}/{{donor}}/cna_mask/{{donor}}.grch38.cna_mask.vcf.gz", donor=DONORS)
+        expand(f"{OUT}/{{donor}}/cna_mask/{{donor}}.grch38.cna_mask.vcf.gz", donor="st2")
 
 ## -- setup -- ##
 
@@ -286,8 +289,8 @@ rule vqsr_apply:
     output:
         tmp = temp(f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.snp_vqsr.vcf.gz"),
         tmp_tbi = temp(f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.snp_vqsr.vcf.gz.tbi"),
-        vcf = f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.vcf.gz",
-        tbi = f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.vcf.gz.tbi"
+        vcf = temp(f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.vcf.gz"),
+        tbi = temp(f"{OUT}/{{donor}}/vqsr/{{donor}}.grch38.vqsr.vcf.gz.tbi")
     params:
         snp_level = config["vqsr"]["snp"]["filter_level"],
         indel_level = config["vqsr"]["indel"]["filter_level"],
@@ -398,6 +401,7 @@ rule library_coverage:
             --mapq {params.mapq} \
             {params.prefix} \
             {input.bam} 2> {log}
+        rm -f {params.prefix}.regions.bed.gz {params.prefix}.regions.bed.gz.csi
         """
 
 checkpoint coverage_collect:
@@ -451,28 +455,6 @@ rule coverage_filter_vcf:
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
         echo "removed $(wc -l < {output.vcf}.drop) samples: $(tr '\\n' ' ' < {output.vcf}.drop)" >> {log}
         rm {output.vcf}.drop
-        """
-
-rule split_multiallelic:
-# Split the coverage-filtered joint VCF into biallelic records in prep for site-level filtering
-    input:
-        vcf = rules.coverage_filter_vcf.output.vcf,
-        tbi = rules.coverage_filter_vcf.output.tbi
-    output:
-        vcf = f"{OUT}/{{donor}}/coverage_filter/{{donor}}.grch38.coverage_filter.split.vcf.gz",
-        tbi = f"{OUT}/{{donor}}/coverage_filter/{{donor}}.grch38.coverage_filter.split.vcf.gz.tbi"
-    threads: 4
-    resources:
-        mem_mb = 16000,
-        runtime = lambda wc, attempt: 120 * attempt
-    log:
-        "logs/coverage/{donor}.split.log"
-    conda:
-        "envs/bcftools.yaml"
-    shell:
-        """
-        bcftools norm -m -any --threads {threads} -O z -o {output.vcf} {input.vcf} 2> {log}
-        bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
         """
 
 ## -- ASCAT -- ##
@@ -573,8 +555,8 @@ rule ascat_allele_counts:
         bai = lambda wc: bam_index(wc.donor, wc.sample),
         loci = rules.ascat_loci.output.loci
     output:
-        counts = expand(f"{OUT}/{{donor}}/ascat/allele_counts/{{sample}}_alleleFrequencies_chr{{chrom}}.txt",
-                        chrom=ASCAT_CHROMS, allow_missing=True)
+        counts = temp(expand(f"{OUT}/{{donor}}/ascat/allele_counts/{{sample}}_alleleFrequencies_chr{{chrom}}.txt",
+                             chrom=ASCAT_CHROMS, allow_missing=True))
     params:
         chroms = ASCAT_CHROMS,
         loci = f"{ASCAT_REFS}/loci_masked/G1000_loci_hg38_chr",
@@ -604,8 +586,8 @@ rule ascat_pooled_normal:
     input:
         counts = lambda wc: ascat_counts(wc.donor, ascat_settings(wc.donor)["normal_samples"])
     output:
-        counts = expand(f"{OUT}/{{donor}}/ascat/allele_counts/{{donor}}_pooled_normal_alleleFrequencies_chr{{chrom}}.txt",
-                        chrom=ASCAT_CHROMS, allow_missing=True)
+        counts = temp(expand(f"{OUT}/{{donor}}/ascat/allele_counts/{{donor}}_pooled_normal_alleleFrequencies_chr{{chrom}}.txt",
+                             chrom=ASCAT_CHROMS, allow_missing=True))
     params:
         chroms = ASCAT_CHROMS,
         normals = lambda wc: [f"{OUT}/{wc.donor}/ascat/allele_counts/{n}_alleleFrequencies_chr" for n in ascat_settings(wc.donor)["normal_samples"]],
@@ -689,4 +671,113 @@ rule ascat_collect:
                 if (lowdp) print "  low depth (flagged on logR only):" lowdp
             }}
         ' {output.summary} | tee {log} >&2
+        """
+
+## -- Arm-level CNA mask -- ##
+# Assign missing genotypes to segments where ASCAT recovers CNAs for chromosome arms or whole chromosomes
+
+rule download_cytoband:
+# UCSC hg38 cytobands
+    output:
+        txt = "resources/cytoBand.hg38.txt.gz"
+    params:
+        url = config["resources"]["cytoband_url"]
+    shell:
+        """
+        wget -O {output.txt} {params.url}
+        """
+
+rule chrom_arms:
+# One BED interval per arm of chr1-22, X and Y
+    input:
+        txt = rules.download_cytoband.output.txt
+    output:
+        bed = "results/chrom_arms.bed"
+    shell:
+        """
+        gzip -cdf {input.txt} | awk -F '\\t' -v OFS='\\t' '
+            $1 !~ /^chr([1-9]|1[0-9]|2[0-2]|X|Y)$/ {{ next }}
+            !($1 in end) {{ order[++n] = $1; cs[$1] = -1 }}
+            $3 > end[$1] {{ end[$1] = $3 }}
+            # centromere: from the first acen band start to the last acen band end
+            $5 == "acen" {{ if (cs[$1] < 0 || $2 < cs[$1]) cs[$1] = $2; if ($3 > ce[$1]) ce[$1] = $3 }}
+            END {{
+                for (i = 1; i <= n; i++) {{
+                    c = order[i]
+                    if (cs[c] < 0) {{ print "no centromere for " c > "/dev/stderr"; exit 1 }}
+                    print c, 0, cs[c], "p"
+                    print c, ce[c], end[c], "q"
+                }}
+            }}' > {output.bed}
+        """
+
+rule arm_cna:
+# Per clone and arm, the share of the arm's segmented span covered by flagged ASCAT evidence segments; arms over
+# cna_mask.min_arm_frac are called, and a chromosome is called whole when all its assessable arms are.
+    input:
+        regions = rules.ascat_collect.output.regions,
+        arms = rules.chrom_arms.output.bed
+    output:
+        table = f"{OUT}/{{donor}}/cnv/{{donor}}.arm_cna.tsv",
+        mask = f"{OUT}/{{donor}}/cnv/{{donor}}.arm_cna_mask.bed"
+    params:
+        cfg = config["cna_mask"]
+    log:
+        "logs/cna_mask/{donor}.arm_cna.log"
+    script:
+        "scripts/arm_cna.py"
+
+rule cna_mask_vcf:
+# Copy of the coverage-filtered joint (multiallelic) VCF in which each clone's genotype is set to missing inside its
+# arm-level or whole-chromosome CNAs; AC/AN are recomputed.
+    input:
+        vcf = rules.coverage_filter_vcf.output.vcf,
+        tbi = rules.coverage_filter_vcf.output.tbi,
+        mask = rules.arm_cna.output.mask
+    output:
+        vcf = f"{OUT}/{{donor}}/cna_mask/{{donor}}.grch38.cna_mask.vcf.gz",
+        tbi = f"{OUT}/{{donor}}/cna_mask/{{donor}}.grch38.cna_mask.vcf.gz.tbi"
+    threads: 4
+    resources:
+        mem_mb = 8000,
+        runtime = lambda wc, attempt: 120 * attempt
+    log:
+        "logs/cna_mask/{donor}.vcf.log"
+    conda:
+        "envs/coverage.yaml"
+    shell:
+        """
+        bcftools view {input.vcf} 2> {log} | awk -F '\\t' -v OFS='\\t' '
+            # mask BED (chrom, 0-based start, end, sample, level): regions grouped by chromosome. FILENAME, not
+            # NR == FNR, so an empty mask still works
+            FILENAME == ARGV[1] {{ r = ++nr; rs[r] = $2; re[r] = $3; rn[r] = $4; byc[$1] = byc[$1] " " r; next }}
+            /^##/ {{ print; next }}
+            # header line: record what was masked, and find each region sample column
+            /^#CHROM/ {{
+                print "##cna_mask=<Description=\\"Genotypes set to missing in arm-level/whole-chromosome CNAs; regions in {input.mask}\\">"
+                for (i = 10; i <= NF; i++) col[$i] = i
+                for (r = 1; r <= nr; r++) {{
+                    if (!(rn[r] in col)) {{ print "mask sample " rn[r] " is not in the VCF" > "/dev/stderr"; exit 1 }}
+                    rc[r] = col[rn[r]]
+                }}
+                print; next
+            }}
+            # records: every region of this chromosome containing POS masks its sample column
+            {{
+                if ($1 in byc) {{
+                    m = split(byc[$1], rr, " ")
+                    for (j = 1; j <= m; j++) {{
+                        r = rr[j]
+                        if ($2 > rs[r] && $2 <= re[r]) {{
+                            gt = $(rc[r]); sub(/:.*/, "", gt); gsub(/[0-9]+/, ".", gt)
+                            $(rc[r]) = gt; masked++
+                        }}
+                    }}
+                }}
+                print
+            }}
+            END {{ printf "%d genotypes set to missing in %d regions\\n", masked, nr > "/dev/stderr" }}
+        ' {input.mask} - 2>> {log} \\
+            | bcftools +fill-tags -Oz -o {output.vcf} -- -t AN,AC 2>> {log}
+        bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
         """

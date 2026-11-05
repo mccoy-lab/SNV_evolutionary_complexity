@@ -91,6 +91,7 @@ ascat.output <- ascat.runAscat(
 )
 qc <- ascat.metrics(ascat.bc, ascat.output)
 save(ascat.bc, ascat.output, qc, file = snakemake@output$rdata)
+invisible(file.remove(prep[file.exists(prep)]))
 
 ## evidence segments
 # Segments follow aspcf's breakpoints (wherever segmented logR or segmented BAF changes)
