@@ -125,7 +125,7 @@ state <- ifelse(total > baseline, "gain",
 # One row per segment. ASCAT's startpos/endpos are the first and last loci (1-based).
 # chromosomes get the chr prefix used by the VCFs
 segments <- data.frame(
-    chrom = paste0("chr", seg$chr), 
+    chrom = sprintf("chr%s", seg$chr), 
     start = seg$startpos - 1, 
     end = seg$endpos, 
     sample = rep(sample, nrow(seg)),
