@@ -96,8 +96,7 @@ invisible(file.remove(prep[file.exists(prep)]))
 ## ASCAT copy-number segments
 # One row per ASCAT segment (runAscat's integer allele-specific copy number) when the fit worked, with its state
 # relative to the clone's rounded ploidy: gain, loss, cnloh (one allele lost at baseline copy number), imbalance
-# (unequal alleles at baseline copy number, ploidy >= 3 only) or neutral. On chrX in XY clones the baseline is half
-# the ploidy. altered = state is not neutral. No rows when ASCAT found no fit.
+# (unequal alleles at baseline copy number, ploidy >= 3 only) or neutral.
 fit_ok <- !(sample %in% ascat.output$failedarrays) && NROW(ascat.output$segments) > 0
 a <- if (fit_ok) as.data.table(ascat.output$segments) else
     data.table(chr = character(), startpos = numeric(), endpos = numeric(), nMajor = integer(), nMinor = integer())
