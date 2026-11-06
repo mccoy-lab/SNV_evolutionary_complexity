@@ -10,9 +10,11 @@ USAGE:
 """
 
 #--- IMPORTS ---#
+import gzip
 import hashlib
 import os
 import pathlib
+import yaml
 
 #--- CONFIGURATION ---#
 # configure shell behavior for all rules
@@ -38,6 +40,13 @@ OUT = config["output_dir"]
 GATK_BUNDLE = "resources/gatk_bundle"
 ASCAT_REFS = "resources/ascat"
 ASCAT_CHROMS = [str(c) for c in range(1, 23)] + ["X"]
+
+# pGermlinePoly settings 
+PGP_CONFIG = config.get("pgermlinepoly_config", "pgermlinepoly.yaml")
+with open(PGP_CONFIG) as f:
+    PGP = yaml.safe_load(f)
+if not PGP["modes"] or set(PGP["modes"]) - {"em", "lrt", "mutect2", "betabinomial", "geno"}:
+    raise ValueError(f"{PGP_CONFIG}: modes must be one or more of em, lrt, mutect2, betabinomial, geno")
 
 wildcard_constraints:
     donor = "|".join(DONORS),
@@ -121,16 +130,14 @@ localrules:
     coverage_collect,
     download_cytoband,
     chrom_arms,
-    arm_cna
+    arm_cna,
+    pgermlinepoly_config
 
 rule all:
     input:
         "resources/1000g_pon.hg38.vcf.gz",
-        "resources/1kgp_strict_mask/20160622.allChr.mask.bed.gz",
-        # expand(f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_regions.tsv", donor=DONORS)
-        expand(f"{OUT}/{{donor}}/cnv/{{donor}}.cnv_regions.tsv", donor="st2"),
-        # expand(f"{OUT}/{{donor}}/cna_mask/{{donor}}.grch38.cna_mask.vcf.gz", donor=DONORS)
-        expand(f"{OUT}/{{donor}}/cna_mask/{{donor}}.grch38.cna_mask.vcf.gz", donor="st2")
+        # expand(f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.pgermlinepoly.vcf.gz", donor=DONORS)
+        expand(f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.pgermlinepoly.vcf.gz", donor="st2")
 
 ## -- setup -- ##
 
@@ -779,4 +786,89 @@ rule cna_mask_vcf:
         ' {input.mask} - 2>> {log} \\
             | bcftools +fill-tags -Oz -o {output.vcf} -- -t AN,AC 2>> {log}
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
+        """
+
+## -- Germline polymorphism filtering -- ##
+# Scores every SNV in the CNA-masked VCF for germline polymorphism vs somatic origin. 
+
+rule pgermlinepoly_input:
+# pGermlinePoly reads only biallelic SNP records, so multiallelic records are split into one biallelic record 
+# per ALT allele. Missing AD (the CNA-masked clones) is set to 0 reads (scripts/zero_missing_ad.awk).
+    input:
+        vcf = rules.cna_mask_vcf.output.vcf,
+        tbi = rules.cna_mask_vcf.output.tbi
+    output:
+        vcf = temp(f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.cna_mask.split_snv.vcf.gz"),
+        tbi = temp(f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.cna_mask.split_snv.vcf.gz.tbi")
+    params:
+        awk = f"{workflow.basedir}/scripts/zero_missing_ad.awk"
+    threads: 4
+    resources:
+        mem_mb = 8000,
+        runtime = lambda wc, attempt: 120 * attempt
+    log:
+        "logs/pgermlinepoly/{donor}.input.log"
+    conda:
+        "envs/pgermlinepoly.yaml"
+    shell:
+        """
+        bcftools norm -m -any --threads {threads} -Ou {input.vcf} 2> {log} \\
+            | bcftools view -v snps 2>> {log} \\
+            | awk -f {params.awk} 2>> {log} \\
+            | bcftools +fill-tags -Oz -o {output.vcf} -- -t 'INFO/DP:1=int(sum(FMT/DP))' 2>> {log}
+        bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
+        echo "$(bcftools index -n {output.vcf}) biallelic SNV records" >> {log}
+        """
+
+rule pgermlinepoly_config:
+# Generate the pGermlinePoly config
+    input:
+        vcf = rules.pgermlinepoly_input.output.vcf
+    output:
+        yaml = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.pgermlinepoly.yaml"
+    params:
+        sex = lambda wc: donor_config(wc.donor)["sex"],
+        age = lambda wc: float((PGP.get("age") or {}).get(wc.donor, 0)),
+        annotations = PGP["annotations"]
+    run:
+        with gzip.open(input.vcf, "rt") as f:
+            clones = next(line for line in f if line.startswith("#CHROM")).rstrip("\n").split("\t")[9:]
+        if len(clones) < 2:
+            raise ValueError(f"pGermlinePoly needs at least two clones; {wildcards.donor} has {len(clones)}")
+        with open(output.yaml, "w") as f:
+            yaml.safe_dump({"ind": wildcards.donor, "sex": params.sex, "age": params.age,
+                            "annotations": params.annotations, "clones": clones}, f, sort_keys=False)
+
+rule pgermlinepoly:
+# pGermlinePoly run with the modes in pgermlinepoly.yaml
+    input:
+        vcf = rules.pgermlinepoly_input.output.vcf,
+        tbi = rules.pgermlinepoly_input.output.tbi,
+        config = rules.pgermlinepoly_config.output.yaml
+    output:
+        vcf = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.pgermlinepoly.vcf.gz",
+        tbi = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.pgermlinepoly.vcf.gz.tbi"
+    params:
+        modes = " ".join(f"--{m}" for m in PGP["modes"]),
+        opts = " ".join([
+            f"--eps {PGP['eps']}", f"--delta {PGP['delta']}", f"--max-iter {PGP['max_iter']}", f"--algo {PGP['algo']}",
+            "--reorient" if PGP["reorient"] else "--no-reorient",
+            *(["--anno-std"] if PGP["anno_std"] else [])
+        ])
+    threads: PGP["threads"]
+    resources:
+        mem_mb = 32000,
+        runtime = lambda wc, attempt: 480 * attempt
+    log:
+        main = "logs/pgermlinepoly/{donor}.log",
+        stderr = "logs/pgermlinepoly/{donor}.stderr.log"
+    conda:
+        "envs/pgermlinepoly.yaml"
+    shell:
+        """
+        # the annotated VCF goes to stdout and is bgzipped by bcftools; progress bars and warnings go to the stderr log
+        pGermlinePoly -v {input.vcf} -c {input.config} {params.modes} {params.opts} -t {threads} \\
+            --logfile {log.main} -o - 2> {log.stderr} \\
+            | bcftools view -Oz -o {output.vcf} 2>> {log.stderr}
+        bcftools index --tbi --threads {threads} {output.vcf} 2>> {log.stderr}
         """

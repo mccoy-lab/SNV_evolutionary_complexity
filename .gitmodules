@@ -1,3 +1,0 @@
-[submodule "analyses/02_variant_filtering/pGermlinePoly"]
-	path = analyses/02_variant_filtering/pGermlinePoly
-	url = https://github.com/aabiddanda/pGermlinePoly.git
