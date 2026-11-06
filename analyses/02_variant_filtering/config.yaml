@@ -59,26 +59,19 @@ ascat:
   min_base_qual: 20
   min_map_qual: 35
   seed: 1
-  mask:                           # evidence an aspcf segment needs to be flagged for masking (independent of the fit)
-    min_loci: 300                 # size, in ASCAT loci
-    min_size: 1000000             # and in bp
-    min_abs_logr: 0.15            # gain/loss: |mean logR - the clone's baseline logR|
-    min_het_loci: 50              # BAF evidence needs at least this many germline hets in the segment
-    baf_margin: 0.25              # BAF evidence: mean mirrored BAF above what depth alone gives at true hets. Set for
-                                  # near-complete allelic loss (cnLOH/LOH, ~0.35-0.4 above); gains/losses are caught by
-                                  # logR. Tumour-only het prediction alone inflates BAF by up to ~0.13 in 1-4 Mb segments
-    min_depth: 20                 # clones with a lower median depth are flagged on logR only
 
 # Library coverage filter. Depth is measured over autosomal bases outside the site mask; ASCAT run on clones that pass
 coverage:
   min_mapq: 20                    # reads below this MAPQ are not counted
   min_median_depth: 8             # median depth required to be kept for ASCAT+
 
-# Arm-level CNA mask. From the ASCAT evidence segments (ascat.mask), per clone and chromosome arm:
-#   segmented span: the part of the arm covered by any aspcf segment 
-#   flagged frac:   the part of the segmented span covered by flagged segments
+# Arm-level CNA mask. From ASCAT's fitted copy number, per clone and chromosome arm:
+#   segmented span: the part of the arm covered by any ASCAT segment
+#   altered frac:   the part of the segmented span in segments whose state is not neutral (gain, loss, cnloh,
+#                   imbalance relative to the clone's rounded ploidy)
+# Clones without an ASCAT fit have no copy number and are not masked.
 cna_mask:
-  min_arm_frac: 0.8               # flagged share of the arm's segmented span
+  min_arm_frac: 0.8               # altered share of the arm's segmented span
   min_segmented_frac: 0.5         # an arm is assessable when segments cover at least this share of its length
 
 # Dataset paths and libraries

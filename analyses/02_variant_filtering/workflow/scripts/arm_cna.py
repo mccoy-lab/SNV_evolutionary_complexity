@@ -1,16 +1,16 @@
-"""Arm-level and whole-chromosome CNAs per clone, from the ASCAT evidence segments (rule ascat_collect).
+"""Arm-level and whole-chromosome CNAs per clone, from ASCAT's fitted copy-number segments (rule ascat_collect).
 
 For each clone and chromosome arm (rule chrom_arms):
-    segmented_mb   part of the arm covered by any of the clone's aspcf segments
-    flagged_mb     part of the arm covered by flagged segments, split by evidence into
-                   gain_mb / loss_mb (logR evidence, by the sign of logr_shift) and baf_only_mb (allelic imbalance
-                   without a logR shift, e.g. cnLOH)
+    fit_ok         ASCAT found a purity/ploidy fit; without one the clone has no segments, so nothing is called
+    segmented_mb   part of the arm covered by any of the clone's ASCAT segments
+    altered_mb     part of the arm covered by segments whose state is not neutral (relative to the clone's rounded
+                   ploidy), split by state into gain_mb, loss_mb, cnloh_mb and imbalance_mb
     assessable     segmented_mb >= cna_mask.min_segmented_frac of the arm (acrocentric p arms have no ASCAT loci)
-    flagged_frac   flagged_mb / segmented_mb
-    arm_call       assessable and flagged_frac >= cna_mask.min_arm_frac
+    altered_frac   altered_mb / segmented_mb
+    arm_call       assessable and altered_frac >= cna_mask.min_arm_frac
     chrom_call     every assessable arm of the chromosome is called
-    type           gain, loss or baf_only: the evidence covering most of the flagged span (NA if not called)
-table: one row per clone and arm, called or not (for QC and plotting)
+    type           gain, loss, cnloh or imbalance: the state covering most of the altered span (NA if not called)
+table: one row per clone and arm, called or not (for QC and plotting); every clone ASCAT ran on is listed
 mask:  BED (chrom, 0-based start, end, sample, level) of what rule cna_mask_vcf sets to missing: the whole chromosome
        when chrom_call, otherwise each called arm. Sorted by chrom, start
 """
@@ -30,22 +30,19 @@ with open(snakemake.input.arms) as f:
         arms[chrom].append((arm, int(start), int(end)))
 chrom_end = {c: max(e for _, _, e in a) for c, a in arms.items()}
 
-## segments: sample -> chrom -> [(start, end, flag, kind)]; the regions file is empty when no clone passed coverage
+## clones and whether ASCAT found a fit
+fit_ok = {}
+with open(snakemake.input.summary) as f:
+    for r in csv.DictReader(f, delimiter="\t"):
+        fit_ok[r["sample"]] = r["fit_ok"] == "TRUE"
+samples = list(fit_ok)
+
+## segments: sample -> chrom -> [(start, end, state)]
+STATES = ("gain", "loss", "cnloh", "imbalance")
 segs = defaultdict(lambda: defaultdict(list))
-samples = []
 with open(snakemake.input.regions) as f:
     for r in csv.DictReader(f, delimiter="\t"):
-        if r["sample"] not in segs:
-            samples.append(r["sample"])
-        flag = r["flag"] == "TRUE"
-        # evidence kind of a flagged segment: logR (gain/loss by the shift's sign) wins over BAF
-        if not flag:
-            kind = None
-        elif "logr" in r["evidence"]:
-            kind = "gain" if float(r["logr_shift"]) > 0 else "loss"
-        else:
-            kind = "baf_only"
-        segs[r["sample"]][r["chrom"]].append((int(r["start"]), int(r["end"]), flag, kind))
+        segs[r["sample"]][r["chrom"]].append((int(r["start"]), int(r["end"]), r["state"]))
 
 
 def overlap(a0, a1, b0, b1):
@@ -60,28 +57,27 @@ for sample in samples:
         arm_rows = []
         for arm, a0, a1 in chrom_arms:
             segmented = 0
-            by_kind = {"gain": 0, "loss": 0, "baf_only": 0}
-            for s0, s1, flag, kind in segs[sample].get(chrom, []):
+            by_state = dict.fromkeys(STATES, 0)
+            for s0, s1, state in segs[sample].get(chrom, []):
                 bp = overlap(s0, s1, a0, a1)
                 segmented += bp
-                if flag:
-                    by_kind[kind] += bp
-            flagged = sum(by_kind.values())
+                if state in by_state:
+                    by_state[state] += bp
+            altered = sum(by_state.values())
             assessable = segmented > 0 and segmented >= cfg["min_segmented_frac"] * (a1 - a0)
-            frac = flagged / segmented if segmented else None
+            frac = altered / segmented if segmented else None
             called = assessable and frac >= cfg["min_arm_frac"]
             arm_rows.append({
-                "sample": sample, "chrom": chrom, "arm": arm, "start": a0, "end": a1,
+                "sample": sample, "fit_ok": str(fit_ok[sample]).upper(),
+                "chrom": chrom, "arm": arm, "start": a0, "end": a1,
                 "arm_mb": f"{(a1 - a0) / 1e6:.2f}",
                 "segmented_mb": f"{segmented / 1e6:.2f}",
-                "flagged_mb": f"{flagged / 1e6:.2f}",
-                "gain_mb": f"{by_kind['gain'] / 1e6:.2f}",
-                "loss_mb": f"{by_kind['loss'] / 1e6:.2f}",
-                "baf_only_mb": f"{by_kind['baf_only'] / 1e6:.2f}",
-                "flagged_frac": "NA" if frac is None else f"{frac:.3f}",
+                "altered_mb": f"{altered / 1e6:.2f}",
+                **{f"{k}_mb": f"{v / 1e6:.2f}" for k, v in by_state.items()},
+                "altered_frac": "NA" if frac is None else f"{frac:.3f}",
                 "assessable": str(assessable).upper(),
                 "arm_call": str(called).upper(),
-                "type": max(by_kind, key=by_kind.get) if called else "NA",
+                "type": max(by_state, key=by_state.get) if called else "NA",
             })
         # whole chromosome: at least one assessable arm, and all assessable arms called
         assessed = [r for r in arm_rows if r["assessable"] == "TRUE"]
@@ -96,8 +92,8 @@ for sample in samples:
             mask.extend((chrom, r["start"], r["end"], sample, f"arm_{r['arm']}") for r in arm_rows if r["arm_call"] == "TRUE")
 
 ## outputs
-cols = ["sample", "chrom", "arm", "start", "end", "arm_mb", "segmented_mb", "flagged_mb", "gain_mb", "loss_mb",
-        "baf_only_mb", "flagged_frac", "assessable", "arm_call", "chrom_call", "type"]
+cols = ["sample", "fit_ok", "chrom", "arm", "start", "end", "arm_mb", "segmented_mb", "altered_mb",
+        *(f"{k}_mb" for k in STATES), "altered_frac", "assessable", "arm_call", "chrom_call", "type"]
 with open(snakemake.output.table, "w") as f:
     f.write("\t".join(cols) + "\n")
     for r in rows:
@@ -115,5 +111,8 @@ notes = [f"{donor}: {len(masked)} of {len(samples)} clones have arm-level or who
 for sample in masked:
     events = [f"{m[0]}{'' if m[4] == 'chromosome' else m[4][-1]}" for m in mask if m[3] == sample]
     notes.append(f"  {sample}: {', '.join(events)}")
+nofit = [s for s in samples if not fit_ok[s]]
+if nofit:
+    notes.append(f"  no ASCAT fit, so not masked: {' '.join(nofit)}")
 for out in (sys.stderr, sys.__stderr__):
     out.write("\n".join(notes) + "\n")

@@ -659,16 +659,14 @@ rule ascat_collect:
             : > {output.summary}
         fi
         
-        # per-clone notes, by column name: no fit, BAF unused, and the flagged totals
+        # per-clone notes, by column name
         awk -F '\\t' '
             NR == 1 {{ for (i = 1; i <= NF; i++) c[$i] = i; next }}
-            {{ n++; flagged += ($c["n_flagged"] > 0) }}
+            {{ n++; altered += ($c["n_altered"] > 0) }}
             $c["fit_ok"] != "TRUE" {{ nofit = nofit " " $1 }}
-            $c["baf_used"] != "TRUE" {{ lowdp = lowdp " " $1 }}
             END {{
-                printf "{wildcards.donor}: %d clones, %d with flagged segments\\n", n, flagged
-                if (nofit) print "  no ASCAT fit (flags from aspcf segments only):" nofit
-                if (lowdp) print "  low depth (flagged on logR only):" lowdp
+                printf "{wildcards.donor}: %d clones, %d with altered ASCAT segments\\n", n, altered
+                if (nofit) print "  no ASCAT fit (no copy number, so nothing is masked):" nofit
             }}
         ' {output.summary} | tee {log} >&2
         """
@@ -712,10 +710,11 @@ rule chrom_arms:
         """
 
 rule arm_cna:
-# Per clone and arm, the share of the arm's segmented span covered by flagged ASCAT evidence segments; arms over
+# Per clone and arm, the share of the arm's segmented span covered by altered ASCAT copy-number segments; arms over
 # cna_mask.min_arm_frac are called, and a chromosome is called whole when all its assessable arms are.
     input:
         regions = rules.ascat_collect.output.regions,
+        summary = rules.ascat_collect.output.summary,
         arms = rules.chrom_arms.output.bed
     output:
         table = f"{OUT}/{{donor}}/cnv/{{donor}}.arm_cna.tsv",
