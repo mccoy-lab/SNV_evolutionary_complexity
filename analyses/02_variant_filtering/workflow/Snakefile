@@ -41,12 +41,10 @@ GATK_BUNDLE = "resources/gatk_bundle"
 ASCAT_REFS = "resources/ascat"
 ASCAT_CHROMS = [str(c) for c in range(1, 23)] + ["X"]
 
-# pGermlinePoly settings 
-PGP_CONFIG = config.get("pgermlinepoly_config", "pgermlinepoly.yaml")
-with open(PGP_CONFIG) as f:
-    PGP = yaml.safe_load(f)
+# pGermlinePoly settings
+PGP = config["pgermlinepoly"]
 if not PGP["modes"] or set(PGP["modes"]) - {"em", "lrt", "mutect2", "betabinomial", "geno"}:
-    raise ValueError(f"{PGP_CONFIG}: modes must be one or more of em, lrt, mutect2, betabinomial, geno")
+    raise ValueError("pgermlinepoly.modes must be one or more of em, lrt, mutect2, betabinomial, geno")
 
 wildcard_constraints:
     donor = "|".join(DONORS),
@@ -789,9 +787,9 @@ rule cna_mask_vcf:
         """
 
 ## -- Germline polymorphism filtering -- ##
-# Scores every SNV in the CNA-masked VCF for germline polymorphism vs somatic origin. 
+# Scores every SNV in the CNA-masked VCF for germline polymorphism vs somatic origin.
 
-rule pgermlinepoly_input:
+checkpoint pgermlinepoly_input:
 # pGermlinePoly reads only biallelic SNP records, so multiallelic records are split into one biallelic record 
 # per ALT allele. Missing AD (the CNA-masked clones) is set to 0 reads (scripts/zero_missing_ad.awk).
     input:
@@ -799,7 +797,8 @@ rule pgermlinepoly_input:
         tbi = rules.cna_mask_vcf.output.tbi
     output:
         vcf = temp(f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.cna_mask.split_snv.vcf.gz"),
-        tbi = temp(f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.cna_mask.split_snv.vcf.gz.tbi")
+        tbi = temp(f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.cna_mask.split_snv.vcf.gz.tbi"),
+        chroms = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.pgermlinepoly_chroms.txt"
     params:
         awk = f"{workflow.basedir}/scripts/zero_missing_ad.awk"
     threads: 4
@@ -818,17 +817,26 @@ rule pgermlinepoly_input:
             | bcftools +fill-tags -Oz -o {output.vcf} -- -t 'INFO/DP:1=int(sum(FMT/DP))' 2>> {log}
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
         echo "$(bcftools index -n {output.vcf}) biallelic SNV records" >> {log}
+        # contig, length, records -> contigs with records
+        bcftools index -s {output.vcf} | awk '$3 > 0 {{print $1}}' > {output.chroms}
         """
 
+def pgermlinepoly_chunks(kind):
+    # per-chromosome pGermlinePoly outputs, once pgermlinepoly_input has listed the chromosomes
+    def inner(wildcards):
+        chroms = open(checkpoints.pgermlinepoly_input.get(donor=wildcards.donor).output.chroms).read().split()
+        return expand(rules.pgermlinepoly_chrom.output[kind], donor=wildcards.donor, chrom=chroms)
+    return inner
+
 rule pgermlinepoly_config:
-# Generate the pGermlinePoly config
+# Write the per-donor config for pGermlinePoly
     input:
         vcf = rules.pgermlinepoly_input.output.vcf
     output:
         yaml = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.pgermlinepoly.yaml"
     params:
         sex = lambda wc: donor_config(wc.donor)["sex"],
-        age = lambda wc: float((PGP.get("age") or {}).get(wc.donor, 0)),
+        age = lambda wc: float(donor_config(wc.donor).get("age", 0)),
         annotations = PGP["annotations"]
     run:
         with gzip.open(input.vcf, "rt") as f:
@@ -839,16 +847,19 @@ rule pgermlinepoly_config:
             yaml.safe_dump({"ind": wildcards.donor, "sex": params.sex, "age": params.age,
                             "annotations": params.annotations, "clones": clones}, f, sort_keys=False)
 
-rule pgermlinepoly:
-# pGermlinePoly run with the modes in pgermlinepoly.yaml
+rule pgermlinepoly_chrom:
+# pGermlinePoly on one chromosome, with the modes and options in config.yaml (pgermlinepoly)
     input:
         vcf = rules.pgermlinepoly_input.output.vcf,
         tbi = rules.pgermlinepoly_input.output.tbi,
         config = rules.pgermlinepoly_config.output.yaml
     output:
-        vcf = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.pgermlinepoly.vcf.gz",
-        tbi = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.pgermlinepoly.vcf.gz.tbi"
+        vcf = temp(f"{OUT}/{{donor}}/pgermlinepoly/chroms/{{donor}}.{{chrom}}.pgermlinepoly.vcf.gz"),
+        tbi = temp(f"{OUT}/{{donor}}/pgermlinepoly/chroms/{{donor}}.{{chrom}}.pgermlinepoly.vcf.gz.tbi")
+    wildcard_constraints:
+        chrom = "[^./]+"
     params:
+        subset = lambda wc, output: output.vcf.replace(".pgermlinepoly.vcf.gz", ".input.vcf.gz"),
         modes = " ".join(f"--{m}" for m in PGP["modes"]),
         opts = " ".join([
             f"--eps {PGP['eps']}", f"--delta {PGP['delta']}", f"--max-iter {PGP['max_iter']}", f"--algo {PGP['algo']}",
@@ -857,18 +868,66 @@ rule pgermlinepoly:
         ])
     threads: PGP["threads"]
     resources:
-        mem_mb = 32000,
-        runtime = lambda wc, attempt: 480 * attempt
+        mem_mb = 16000,
+        runtime = lambda wc, attempt: 240 * attempt
     log:
-        main = "logs/pgermlinepoly/{donor}.log",
-        stderr = "logs/pgermlinepoly/{donor}.stderr.log"
+        main = "logs/pgermlinepoly/{donor}/{chrom}.log",
+        stderr = "logs/pgermlinepoly/{donor}/{chrom}.stderr.log"
     conda:
         "envs/pgermlinepoly.yaml"
     shell:
         """
+        # pGermlinePoly has no region option, so the chromosome is written to its own (removed) input file
+        bcftools view -r {wildcards.chrom} -Oz -o {params.subset} {input.vcf} 2> {log.stderr}
         # the annotated VCF goes to stdout and is bgzipped by bcftools; progress bars and warnings go to the stderr log
-        pGermlinePoly -v {input.vcf} -c {input.config} {params.modes} {params.opts} -t {threads} \\
-            --logfile {log.main} -o - 2> {log.stderr} \\
+        pGermlinePoly -v {params.subset} -c {input.config} {params.modes} {params.opts} -t {threads} \\
+            --logfile {log.main} -o - 2>> {log.stderr} \\
             | bcftools view -Oz -o {output.vcf} 2>> {log.stderr}
-        bcftools index --tbi --threads {threads} {output.vcf} 2>> {log.stderr}
+        bcftools index --tbi {output.vcf} 2>> {log.stderr}
+        rm -f {params.subset}
+        """
+
+rule pgermlinepoly:
+# Gather: concatenate the per-chromosome VCFs in VCF order, and tabulate each chromosome's EM estimates
+    input:
+        vcfs = pgermlinepoly_chunks("vcf"),
+        tbis = pgermlinepoly_chunks("tbi")
+    output:
+        vcf = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.pgermlinepoly.vcf.gz",
+        tbi = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.pgermlinepoly.vcf.gz.tbi",
+        em = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.pgermlinepoly_em.tsv"
+    params:
+        tmp = lambda wc, output: output.vcf + ".concat.vcf.gz",
+        hdr = lambda wc, output: output.vcf + ".header.txt",
+        em = lambda wc, output: os.path.basename(output.em)
+    threads: 4
+    resources:
+        mem_mb = 4000,
+        runtime = lambda wc, attempt: 60 * attempt
+    log:
+        "logs/pgermlinepoly/{donor}.concat.log"
+    conda:
+        "envs/pgermlinepoly.yaml"
+    shell:
+        """
+        # EM estimates per chromosome (one row per chunk, in VCF order): chrom, n_records, lambda_*, kappa_hat
+        for v in {input.vcfs}; do
+            bcftools index -s $v | awk -v OFS='\\t' '{{print $1, $3}}'
+            bcftools view -h $v | grep -E '^##(lambda_[^=]+|kappa_hat)=' || true
+        done | awk -v OFS='\\t' '
+            !/^##/ {{ n++; chrom[n] = $1; nrec[n] = $2; next }}
+            {{ split(substr($0, 3), kv, "="); if (!(kv[1] in seen)) {{ seen[kv[1]] = 1; keys[++nk] = kv[1] }}; val[n, kv[1]] = kv[2] }}
+            END {{
+                h = "chrom" OFS "n_records"; for (k = 1; k <= nk; k++) h = h OFS keys[k]; print h
+                for (i = 1; i <= n; i++) {{ r = chrom[i] OFS nrec[i]; for (k = 1; k <= nk; k++) r = r OFS val[i, keys[k]]; print r }}
+            }}' > {output.em}
+        bcftools concat --threads {threads} -Oz -o {params.tmp} {input.vcfs} 2> {log}
+        # concat keeps only the first chunk's EM header lines, so they are replaced by a pointer to the table
+        bcftools view -h {params.tmp} \\
+            | awk '/^##(lambda_[^=]+|kappa_hat)=/ {{ if (!done) print "##pGermlinePoly_EM=fitted per chromosome; see {params.em}"; done = 1; next }} {{ print }}' \\
+            > {params.hdr}
+        bcftools reheader -h {params.hdr} -o {output.vcf} {params.tmp} 2>> {log}
+        rm -f {params.tmp} {params.hdr}
+        bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
+        echo "$(bcftools index -n {output.vcf}) records from $(echo {input.vcfs} | wc -w) chromosomes" >> {log}
         """

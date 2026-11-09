@@ -74,8 +74,24 @@ cna_mask:
   min_arm_frac: 0.8               # altered share of the arm's segmented span
   min_segmented_frac: 0.5         # an arm is assessable when segments cover at least this share of its length
 
+pgermlinepoly:
+  modes: [em, lrt, mutect2, betabinomial]
+  # INFO annotations for the EM prior (string, or {field, transform: log10|sqrt, is_af: true|false}). 
+  annotations:
+    - field: DP
+      transform: log10
+  eps: 0.001                      # read-level allele error rate
+  delta: 0.0001                   # EM convergence threshold (absolute change in log-likelihood)
+  max_iter: 50                    # EM iteration cap
+  algo: L-BFGS-B                  # M-step optimizer: L-BFGS-B, Powell or Nelder-Mead
+  reorient: true                  # model the minor allele where pooled alt frequency > 0.5
+  anno_std: false                 # standardize annotation columns before fitting
+  threads: 4
+
 # Dataset paths and libraries
-#   normals:           non-clonal libraries (bulk, buccal), by tissue; never run through ASCAT as clones
+#   sex:               M or F
+#   age:               optional, years; passed to pGermlinePoly's config
+#   normals:           non-clonal libraries, by tissue; never run through ASCAT as clones
 #   exclude_libraries: removed entirely by prior evidence
 #   ascat:             optional per-donor overrides of mode, and the normal(s) to use in matched mode
 datasets:
@@ -85,6 +101,7 @@ datasets:
     donors:
       st0:
         sex: F
+        age: 25
         normals:
           ST0_Tcell2_S2: bulk_tcell
           ST0_WB_S1: bulk_blood
@@ -95,6 +112,7 @@ datasets:
           normal: [ST0_Tcell2_S2]
       st1:
         sex: M
+        age: 26
         normals:
           ST1_Tcell2_S4: bulk_tcell
           ST1_WB_S3: bulk_blood
@@ -105,6 +123,7 @@ datasets:
           normal: [ST1_Tcell2_S4]
       st2:
         sex: M
+        age: 54
         normals:
           ST2_Tcell2_S6: bulk_tcell
           ST2_WB_S5: bulk_blood
@@ -117,6 +136,7 @@ datasets:
           normal: [ST2_buccal2_S7, ST2_BS_S32]
       st3:
         sex: M
+        age: 60
         normals:
           ST3_Buccal1_S50: buccal
           ST3_Buccal2_S91: buccal
@@ -128,6 +148,7 @@ datasets:
           normal: [ST3_Buccal1_S50, ST3_Buccal2_S91]
       st4:
         sex: M
+        age: 61
         normals:
           ST4_Tcell2_S9: bulk_tcell
           ST4_WB_S8: bulk_blood
@@ -138,6 +159,7 @@ datasets:
           normal: [ST4_Tcell2_S9]
       st5:
         sex: M
+        age: 67
         normals:
           ST5_Bulk1: bulk_blood
           ST5_Bulk2: bulk_blood
@@ -153,16 +175,19 @@ datasets:
     donors:
       pot1A:
         sex: M
+        age: 66
         normals:
           POT1A_Bulk: bulk_blood
         exclude_libraries: {}
       pot1B:
         sex: M
+        age: 48
         normals:
           POT1Ba_Bulk: bulk_blood
         exclude_libraries: {}
       pot1C:
         sex: F
+        age: 72
         normals:
           POT1Cb_Bulk: bulk_blood
         exclude_libraries: {}
