@@ -42,6 +42,10 @@ GATK_BUNDLE = "resources/gatk_bundle"
 ASCAT_REFS = "resources/ascat"
 ASCAT_CHROMS = [str(c) for c in range(1, 23)] + ["X"]
 
+# Filter ledger: per-step tables of what each filtering step removes (see rule filter_ledger)
+LEDGER = f"{OUT}/{{donor}}/ledger/{{donor}}"
+LEDGER_SH = f"{workflow.basedir}/scripts/ledger_alleles.sh"
+
 # pGermlinePoly settings
 PGP = config["pgermlinepoly"]
 if not PGP["modes"] or set(PGP["modes"]) - {"em", "lrt", "mutect2", "betabinomial", "geno"}:
@@ -130,12 +134,15 @@ localrules:
     download_cytoband,
     chrom_arms,
     arm_cna,
-    pgermlinepoly_config
+    pgermlinepoly_config,
+    filter_ledger,
+    filter_ledger_plot
 
 rule all:
     input:
         # expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz", donor=DONORS)
-        expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz", donor="st2")
+        expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz", donor="st2"),
+        expand(f"{OUT}/{{donor}}/ledger/{{donor}}.filter_alluvial.pdf", donor="st2")
 
 ## -- setup -- ##
 
@@ -333,7 +340,7 @@ rule vqsr_apply:
         """
 
 ## -- Site filter -- ##
-# Drops VQSR non-PASS records and records starting in the site mask; every later step reads these VCFs
+# Drops VQSR non-PASS records and records starting in the site mask; every later step reads these VCFs.
 
 rule site_filter:
     input:
@@ -342,7 +349,10 @@ rule site_filter:
         mask = rules.site_mask_bed.output.bed
     output:
         vcf = f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.vcf.gz",
-        tbi = f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.vcf.gz.tbi"
+        tbi = f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.vcf.gz.tbi",
+        ledger = f"{LEDGER}.site_filter.tsv"
+    params:
+        ledger = LEDGER_SH
     threads: 4
     resources:
         mem_mb = 8000,
@@ -355,6 +365,15 @@ rule site_filter:
         """
         bcftools view -f PASS -T ^{input.mask} --threads {threads} -Oz -o {output.vcf} {input.vcf} 2> {log}
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
+
+        # ledger, steps 0-2: input alleles; removed by VQSR; removed by the site mask (PASS records only); retained
+        L="bash {params.ledger}"
+        {{
+            $L {input.vcf} {wildcards.donor} 0 input retained input
+            $L {input.vcf} {wildcards.donor} 1 vqsr removed vqsr -i 'FILTER!="PASS"'
+            $L {input.vcf} {wildcards.donor} 2 site_mask removed site_mask -f PASS -T {input.mask}
+            $L {output.vcf} {wildcards.donor} 2 site_mask retained .
+        }} > {output.ledger} 2>> {log}
         """
 
 ## -- Library coverage -- ##
@@ -436,14 +455,18 @@ rule coverage_filter_vcf:
         drop = rules.coverage_collect.output.drop
     output:
         vcf = f"{OUT}/{{donor}}/coverage_filter/{{donor}}.grch38.coverage_filter.vcf.gz",
-        tbi = f"{OUT}/{{donor}}/coverage_filter/{{donor}}.grch38.coverage_filter.vcf.gz.tbi"
+        tbi = f"{OUT}/{{donor}}/coverage_filter/{{donor}}.grch38.coverage_filter.vcf.gz.tbi",
+        ledger = f"{LEDGER}.coverage_filter.tsv"
     threads: 4
     resources:
         mem_mb = 8000,
         runtime = lambda wc, attempt: 120 * attempt
     params:
         exclude = lambda wc: " ".join([*(donor_config(wc.donor).get("normals") or {}),
-                                       *(donor_config(wc.donor).get("exclude_libraries") or {})])
+                                       *(donor_config(wc.donor).get("exclude_libraries") or {})]),
+        normals = lambda wc: " ".join(donor_config(wc.donor).get("normals") or {}),
+        excluded = lambda wc: " ".join(donor_config(wc.donor).get("exclude_libraries") or {}),
+        ledger = LEDGER_SH
     log:
         "logs/coverage/{donor}.filter_vcf.log"
     conda:
@@ -460,6 +483,24 @@ rule coverage_filter_vcf:
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
         echo "removed $(wc -l < {output.vcf}.drop) samples: $(tr '\\n' ' ' < {output.vcf}.drop)" >> {log}
         rm {output.vcf}.drop
+
+        # ledger, step 3: each sample removed (normal, excluded library, failed coverage) or kept (clone)
+        bcftools query -l {input.vcf} | awk -v OFS='\\t' -v d={wildcards.donor} \\
+            -v normals="{params.normals}" -v excluded="{params.excluded}" '
+            FILENAME == ARGV[1] {{ cov[$1] = 1; next }}
+            FNR == 1 {{ split(normals, a, " "); for (i in a) nrm[a[i]] = 1; split(excluded, a, " "); for (i in a) exc[a[i]] = 1 }}
+            {{
+                if ($1 in nrm) r = "normal"; else if ($1 in exc) r = "excluded"; else if ($1 in cov) r = "coverage"; else r = "clone"
+                print d, 3, "sample_removal", "sample", (r == "clone" ? "retained" : "removed"), r, ".", $1, 1
+            }}' {input.drop} - > {output.ledger}
+        # ledger, step 4: ALT alleles trimmed (no remaining genotype carries them)
+        keys() {{ bcftools norm -m -any -Ou "$1" 2> /dev/null | bcftools query -f '%CHROM\\t%POS\\t%REF\\t%ALT\\t%TYPE\\n' | LC_ALL=C sort -u; }}
+        keys {input.vcf} > {output.ledger}.before
+        keys {output.vcf} > {output.ledger}.after
+        tally() {{ awk -v OFS='\\t' -v d={wildcards.donor} -v st="$1" -v r="$2" '{{ n[tolower($5)]++ }} END {{ for (t in n) print d, 4, "allele_trim", "allele", st, r, t, ".", n[t] }}'; }}
+        LC_ALL=C comm -23 {output.ledger}.before {output.ledger}.after | tally removed allele_trim >> {output.ledger}
+        tally retained . < {output.ledger}.after >> {output.ledger}
+        rm -f {output.ledger}.before {output.ledger}.after
         """
 
 ## -- ASCAT -- ##
@@ -740,7 +781,10 @@ rule cna_mask_vcf:
         mask = rules.arm_cna.output.mask
     output:
         vcf = f"{OUT}/{{donor}}/cna_mask/{{donor}}.grch38.cna_mask.vcf.gz",
-        tbi = f"{OUT}/{{donor}}/cna_mask/{{donor}}.grch38.cna_mask.vcf.gz.tbi"
+        tbi = f"{OUT}/{{donor}}/cna_mask/{{donor}}.grch38.cna_mask.vcf.gz.tbi",
+        ledger = f"{LEDGER}.cna_mask.tsv"
+    params:
+        ledger = LEDGER_SH
     threads: 4
     resources:
         mem_mb = 8000,
@@ -751,15 +795,15 @@ rule cna_mask_vcf:
         "envs/coverage.yaml"
     shell:
         """
-        bcftools view {input.vcf} 2> {log} | awk -F '\\t' -v OFS='\\t' '
+        bcftools view {input.vcf} 2> {log} | awk -F '\\t' -v OFS='\\t' -v ledger={output.ledger} -v d={wildcards.donor} '
             # mask BED (chrom, 0-based start, end, sample, level): regions grouped by chromosome. FILENAME, not
             # NR == FNR, so an empty mask still works
-            FILENAME == ARGV[1] {{ r = ++nr; rs[r] = $2; re[r] = $3; rn[r] = $4; byc[$1] = byc[$1] " " r; next }}
+            FILENAME == ARGV[1] {{ r = ++nr; rs[r] = $2; re[r] = $3; rn[r] = $4; rl[r] = $5; byc[$1] = byc[$1] " " r; next }}
             /^##/ {{ print; next }}
             # header line: record what was masked, and find each region sample column
             /^#CHROM/ {{
                 print "##cna_mask=<Description=\\"Genotypes set to missing in arm-level/whole-chromosome CNAs; regions in {input.mask}\\">"
-                for (i = 10; i <= NF; i++) col[$i] = i
+                for (i = 10; i <= NF; i++) {{ col[$i] = i; name[i] = $i }}
                 for (r = 1; r <= nr; r++) {{
                     if (!(rn[r] in col)) {{ print "mask sample " rn[r] " is not in the VCF" > "/dev/stderr"; exit 1 }}
                     rc[r] = col[rn[r]]
@@ -768,6 +812,7 @@ rule cna_mask_vcf:
             }}
             # records: every region of this chromosome containing POS masks its sample column
             {{
+                delete hit
                 if ($1 in byc) {{
                     m = split(byc[$1], rr, " ")
                     for (j = 1; j <= m; j++) {{
@@ -775,15 +820,37 @@ rule cna_mask_vcf:
                         if ($2 > rs[r] && $2 <= re[r]) {{
                             gt = $(rc[r]); sub(/:.*/, "", gt); gsub(/[0-9]+/, ".", gt)
                             $(rc[r]) = gt; masked++
+                            if (!(rc[r] in hit)) hit[rc[r]] = rl[r]
                         }}
                     }}
                 }}
+                # ledger: per sample, genotypes masked here, already missing (caller no-call) or called; only at
+                # records with an SNV allele (one-base REF and ALT), as the ledger tabulates SNVs only
+                snv = 0
+                if (length($4) == 1) {{ na = split($5, alt, ","); for (k = 1; k <= na; k++) if (alt[k] ~ /^[ACGTNacgtn]$/) snv = 1 }}
+                for (i = 10; i <= NF && snv; i++) {{
+                    if (i in hit) {{ cna[i, hit[i]]++; lv[hit[i]] = 1; continue }}
+                    g = $i; sub(/:.*/, "", g)
+                    if (g ~ /^\\.([\\/|]\\.)*$/) nocall[i]++; else called[i]++
+                }}
                 print
             }}
-            END {{ printf "%d genotypes set to missing in %d regions\\n", masked, nr > "/dev/stderr" }}
+            END {{
+                printf "%d genotypes set to missing in %d regions\\n", masked, nr > "/dev/stderr"
+                for (i in name) {{
+                    for (l in lv) if ((i, l) in cna) print d, 5, "cna_mask", "genotype", "masked", "cna_" l, ".", name[i], cna[i, l] > ledger
+                    print d, 5, "cna_mask", "genotype", "missing", "no_call", ".", name[i], nocall[i] + 0 > ledger
+                    print d, 5, "cna_mask", "genotype", "retained", "called", ".", name[i], called[i] + 0 > ledger
+                }}
+            }}
         ' {input.mask} - 2>> {log} \\
             | bcftools +fill-tags -Oz -o {output.vcf} -- -t AN,AC 2>> {log}
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
+
+        # ledger, step 5: ALT alleles every carrier of which was masked (AC = 0 after masking); they stay in the VCF
+        # but are attributed here, and later steps count only alleles with AC > 0
+        bash {params.ledger} {output.vcf} {wildcards.donor} 5 cna_mask removed cna_mask -i 'INFO/AC=0' >> {output.ledger} 2>> {log}
+        bash {params.ledger} {output.vcf} {wildcards.donor} 5 cna_mask retained . -i 'INFO/AC>0' >> {output.ledger} 2>> {log}
         """
 
 ## -- Germline polymorphism filtering -- ##
@@ -798,9 +865,11 @@ checkpoint pgermlinepoly_input:
     output:
         vcf = temp(f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.cna_mask.split_snv.vcf.gz"),
         tbi = temp(f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.cna_mask.split_snv.vcf.gz.tbi"),
-        chroms = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.pgermlinepoly_chroms.txt"
+        chroms = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.pgermlinepoly_chroms.txt",
+        ledger = f"{LEDGER}.snv_only.tsv"
     params:
-        awk = f"{workflow.basedir}/scripts/zero_missing_ad.awk"
+        awk = f"{workflow.basedir}/scripts/zero_missing_ad.awk",
+        ledger = LEDGER_SH
     threads: 4
     resources:
         mem_mb = 8000,
@@ -819,6 +888,12 @@ checkpoint pgermlinepoly_input:
         echo "$(bcftools index -n {output.vcf}) biallelic SNV records" >> {log}
         # contig, length, records -> contigs with records
         bcftools index -s {output.vcf} | awk '$3 > 0 {{print $1}}' > {output.chroms}
+
+        # ledger, step 6: non-SNV alleles removed (indel, MNP, '*')
+        {{
+            bash {params.ledger} {input.vcf} {wildcards.donor} 6 snv_only removed non_snv -V snps -i 'INFO/AC>0'
+            bash {params.ledger} {output.vcf} {wildcards.donor} 6 snv_only retained . -i 'INFO/AC>0'
+        }} > {output.ledger} 2>> {log}
         """
 
 def pgermlinepoly_chunks(kind):
@@ -896,10 +971,12 @@ rule pgermlinepoly:
     output:
         vcf = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.pgermlinepoly.vcf.gz",
         tbi = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.pgermlinepoly.vcf.gz.tbi",
-        em = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.pgermlinepoly_em.tsv"
+        em = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.pgermlinepoly_em.tsv",
+        ledger = f"{LEDGER}.pgermlinepoly.tsv"
     params:
         awk = f"{workflow.basedir}/scripts/restore_missing_ad.awk",
-        em = lambda wc, output: os.path.basename(output.em)
+        em = lambda wc, output: os.path.basename(output.em),
+        ledger = LEDGER_SH
     threads: 4
     resources:
         mem_mb = 4000,
@@ -928,6 +1005,9 @@ rule pgermlinepoly:
             | bcftools view -Oz -o {output.vcf} 2>> {log}
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
         echo "$(bcftools index -n {output.vcf}) records from $(echo {input.vcfs} | wc -w) chromosomes" >> {log}
+
+        # ledger, step 7: pGermlinePoly scores but removes nothing; alleles with AC > 0 carried through
+        bash {params.ledger} {output.vcf} {wildcards.donor} 7 pgermlinepoly retained . -i 'INFO/AC>0' > {output.ledger} 2>> {log}
         """
 
 ## -- Site-wise SNV filter -- ##
@@ -937,12 +1017,14 @@ rule snv_filter:
         vcf = rules.pgermlinepoly.output.vcf,
         tbi = rules.pgermlinepoly.output.tbi,
         pon = rules.download_1kgp_pon.output.vcf,
-        pon_tbi = rules.download_1kgp_pon.output.tbi
+        pon_tbi = rules.download_1kgp_pon.output.tbi,
+        cna_mask = rules.arm_cna.output.mask
     output:
         vcf = f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz",
         tbi = f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz.tbi",
         stats = f"{OUT}/{{donor}}/snv_filter/{{donor}}.snv_filter_sites.tsv.gz",
-        summary = f"{OUT}/{{donor}}/snv_filter/{{donor}}.snv_filter_summary.tsv"
+        summary = f"{OUT}/{{donor}}/snv_filter/{{donor}}.snv_filter_summary.tsv",
+        ledger = f"{LEDGER}.snv_filter.tsv"
     params:
         tmp = lambda wc, output: output.vcf.replace(".vcf.gz", ".input.bcf"),
         script = f"{workflow.basedir}/scripts/snv_filter.py",
@@ -962,8 +1044,42 @@ rule snv_filter:
         bcftools annotate -a {input.pon} -m +PON -Ou {input.vcf} 2> {log} \\
             | bcftools view -v snps -Ob -o {params.tmp} 2>> {log}
         python {params.script} --vcf {params.tmp} --out {output.vcf} --stats {output.stats} \\
-            --summary {output.summary} --sex {params.sex} --params '{params.settings}' 2>> {log}
+            --summary {output.summary} --sex {params.sex} --params '{params.settings}' \\
+            --ledger {output.ledger} --donor {wildcards.donor} --ledger-step 8 --cna-mask {input.cna_mask} 2>> {log}
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
         rm -f {params.tmp}
         cat {output.summary} >> {log}
+        """
+
+## -- Filter ledger -- ##
+# What each filtering step does to the VCF
+#   steps: 0 input, 1 vqsr, 2 site_mask, 3 sample_removal, 4 allele_trim, 5 cna_mask, 6 snv_only, 7 pgermlinepoly,
+#          8.. one per snv_filter flag (in snv_filter.py order), then pass_sites (genotypes only)
+
+rule filter_ledger:
+    input:
+        tables = [f"{LEDGER}.{s}.tsv" for s in
+                  ("site_filter", "coverage_filter", "cna_mask", "snv_only", "pgermlinepoly", "snv_filter")]
+    output:
+        ledger = f"{OUT}/{{donor}}/ledger/{{donor}}.filter_ledger.tsv",
+        fates = f"{OUT}/{{donor}}/ledger/{{donor}}.sample_fates.tsv"
+    log:
+        "logs/ledger/{donor}.log"
+    script:
+        "scripts/filter_ledger.py"
+
+rule filter_ledger_plot:
+    input:
+        ledger = rules.filter_ledger.output.ledger
+    output:
+        pdf = f"{OUT}/{{donor}}/ledger/{{donor}}.filter_alluvial.pdf"
+    params:
+        script = f"{workflow.basedir}/scripts/plot_filter_alluvial.R"
+    log:
+        "logs/ledger/{donor}.plot.log"
+    conda:
+        "envs/plot.yaml"
+    shell:
+        """
+        Rscript {params.script} {input.ledger} {output.pdf} &> {log}
         """

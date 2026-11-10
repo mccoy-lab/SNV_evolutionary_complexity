@@ -1,0 +1,9 @@
+name: vf_plot
+channels:
+  - conda-forge
+dependencies:
+  - r-base
+  - r-data.table
+  - r-ggplot2
+  - r-ggalluvial
+  - r-scales

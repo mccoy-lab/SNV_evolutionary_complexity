@@ -82,7 +82,7 @@ def hemizygous(chrom, pos, male):
 
 
 def int_field(v, name, n):
-    ""FORMAT integer field as float array (n, k), NaN where missing.""
+    """FORMAT integer field as float array (n, k), NaN where missing."""
     a = v.format(name)
     if a is None:
         return np.full((n, 1), np.nan)
@@ -99,6 +99,12 @@ def main():
     ap.add_argument("--summary", required=True, help="sites per filter (TSV)")
     ap.add_argument("--sex", required=True, choices=["M", "F"])
     ap.add_argument("--params", required=True, help="snv_filter settings as a JSON object")
+    ap.add_argument("--ledger", help="filter-ledger table to write (optional)")
+    ap.add_argument("--donor", default=".", help="donor name for the ledger")
+    ap.add_argument("--ledger-step", type=int, default=8, help="ledger step number of the first flag")
+    ap.add_argument("--cna-mask", help="CNA mask BED (chrom, start, end, sample, level) used by the CNA-mask step; "
+                    "for the ledger, missing genotypes inside a clone's regions count as CNA-masked, others as no-calls "
+                    "(without it: missing DP counts as CNA-masked)")
     args = ap.parse_args()
 
     P = json.loads(args.params)
@@ -108,6 +114,17 @@ def main():
     vcf = VCF(args.vcf)
     n = len(vcf.samples)
     rows = []
+    ac_pos = []                                # INFO/AC > 0 (alleles left with no carrier by the CNA mask: AC = 0)
+    gt_state = []                              # per clone: 0 called, 1 missing (no-call), 2 missing (CNA-masked)
+    samples = list(vcf.samples)
+    cna = {}                                   # chrom -> [(start, end, sample index)], BED start 0-based
+    if args.cna_mask:
+        col = {s: i for i, s in enumerate(samples)}
+        with open(args.cna_mask) as fh:
+            for line in fh:
+                f = line.rstrip("\n").split("\t")
+                if len(f) >= 4 and f[3] in col:
+                    cna.setdefault(f[0], []).append((int(f[1]), int(f[2]), col[f[3]]))
     for v in vcf:
         if not v.is_snp or len(v.ALT) != 1:
             sys.exit(f"{v.CHROM}:{v.POS} {v.REF}>{','.join(v.ALT)} is not a biallelic SNV")
@@ -159,6 +176,18 @@ def main():
         med_gq = np.nanmedian(gq_ok) if np.any(~np.isnan(gq_ok)) else np.nan
         gq_car = gq_ok[carrier]
         med_gq_car = np.nanmedian(gq_car) if np.any(~np.isnan(gq_car)) else np.nan
+
+        ac = v.INFO.get("AC")
+        ac = ac[0] if isinstance(ac, tuple) else ac
+        ac_pos.append(ac is None or ac > 0)
+        if args.cna_mask:
+            in_cna = np.zeros(n, bool)
+            for s, e, i in cna.get(v.CHROM, ()):
+                if s < v.POS <= e:
+                    in_cna[i] = True
+        else:
+            in_cna = np.isnan(dp)
+        gt_state.append(np.where(called, 0, np.where(in_cna, 2, 1)).astype(np.int8))
 
         pp = v.INFO.get("ppGermlinePoly")
         rho = v.INFO.get("rhobeta")
@@ -232,6 +261,24 @@ def main():
         for j, k in enumerate(names):
             only = int((F[:, j] & (F.sum(axis=1) == 1)).sum()) if m else 0
             fh.write(f"{k}\t{int(F[:, j].sum()) if m else 0}\t{only}\n")
+
+    # ---- filter ledger ----
+    # Alleles with AC > 0 (the CNA mask's are attributed there) are assigned to the first flag they fail. 
+    # Then annotate each clone's genotypes: called, missing inside its CNA mask regions (CNA-masked), or otherwise missing (caller no-call).
+    if args.ledger:
+        d, s0 = args.donor, args.ledger_step
+        remaining = np.array(ac_pos, bool)
+        G = np.vstack(gt_state) if m else np.zeros((0, len(samples)), np.int8)
+        with open(args.ledger, "w") as fh:
+            for j, k in enumerate(names):
+                fh.write(f"{d}\t{s0 + j}\t{k}\tallele\tremoved\t{k}\tsnp\t.\t{int((remaining & F[:, j]).sum())}\n")
+                remaining &= ~F[:, j]
+                fh.write(f"{d}\t{s0 + j}\t{k}\tallele\tretained\t.\tsnp\t.\t{int(remaining.sum())}\n")
+            step = s0 + len(names)
+            Gp = G[remaining]
+            for i, smp in enumerate(samples):
+                for code, status, reason in ((0, "retained", "called"), (2, "masked", "cna_mask"), (1, "missing", "no_call")):
+                    fh.write(f"{d}\t{step}\tpass_sites\tgenotype\t{status}\t{reason}\t.\t{smp}\t{int((Gp[:, i] == code).sum())}\n")
 
 
 if __name__ == "__main__":
