@@ -12,6 +12,7 @@ USAGE:
 #--- IMPORTS ---#
 import gzip
 import hashlib
+import json
 import os
 import pathlib
 import yaml
@@ -133,9 +134,8 @@ localrules:
 
 rule all:
     input:
-        "resources/1000g_pon.hg38.vcf.gz",
-        # expand(f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.pgermlinepoly.vcf.gz", donor=DONORS)
-        expand(f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.pgermlinepoly.vcf.gz", donor="st2")
+        # expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz", donor=DONORS)
+        expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz", donor="st2")
 
 ## -- setup -- ##
 
@@ -888,7 +888,8 @@ rule pgermlinepoly_chrom:
         """
 
 rule pgermlinepoly:
-# Gather: concatenate the per-chromosome VCFs in VCF order, and tabulate each chromosome's EM estimates
+# Gather: concatenate the per-chromosome VCFs in VCF order, and tabulate each chromosome's EM estimates. AD zeroed for
+# pGermlinePoly is set back to missing (scripts/restore_missing_ad.awk).
     input:
         vcfs = pgermlinepoly_chunks("vcf"),
         tbis = pgermlinepoly_chunks("tbi")
@@ -897,8 +898,7 @@ rule pgermlinepoly:
         tbi = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.pgermlinepoly.vcf.gz.tbi",
         em = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.pgermlinepoly_em.tsv"
     params:
-        tmp = lambda wc, output: output.vcf + ".concat.vcf.gz",
-        hdr = lambda wc, output: output.vcf + ".header.txt",
+        awk = f"{workflow.basedir}/scripts/restore_missing_ad.awk",
         em = lambda wc, output: os.path.basename(output.em)
     threads: 4
     resources:
@@ -921,13 +921,49 @@ rule pgermlinepoly:
                 h = "chrom" OFS "n_records"; for (k = 1; k <= nk; k++) h = h OFS keys[k]; print h
                 for (i = 1; i <= n; i++) {{ r = chrom[i] OFS nrec[i]; for (k = 1; k <= nk; k++) r = r OFS val[i, keys[k]]; print r }}
             }}' > {output.em}
-        bcftools concat --threads {threads} -Oz -o {params.tmp} {input.vcfs} 2> {log}
         # concat keeps only the first chunk's EM header lines, so they are replaced by a pointer to the table
-        bcftools view -h {params.tmp} \\
+        bcftools concat --threads {threads} {input.vcfs} 2> {log} \\
             | awk '/^##(lambda_[^=]+|kappa_hat)=/ {{ if (!done) print "##pGermlinePoly_EM=fitted per chromosome; see {params.em}"; done = 1; next }} {{ print }}' \\
-            > {params.hdr}
-        bcftools reheader -h {params.hdr} -o {output.vcf} {params.tmp} 2>> {log}
-        rm -f {params.tmp} {params.hdr}
+            | awk -f {params.awk} 2>> {log} \\
+            | bcftools view -Oz -o {output.vcf} 2>> {log}
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
         echo "$(bcftools index -n {output.vcf}) records from $(echo {input.vcfs} | wc -w) chromosomes" >> {log}
+        """
+
+## -- Site-wise SNV filter -- ##
+
+rule snv_filter:
+    input:
+        vcf = rules.pgermlinepoly.output.vcf,
+        tbi = rules.pgermlinepoly.output.tbi,
+        pon = rules.download_1kgp_pon.output.vcf,
+        pon_tbi = rules.download_1kgp_pon.output.tbi
+    output:
+        vcf = f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz",
+        tbi = f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz.tbi",
+        stats = f"{OUT}/{{donor}}/snv_filter/{{donor}}.snv_filter_sites.tsv.gz",
+        summary = f"{OUT}/{{donor}}/snv_filter/{{donor}}.snv_filter_summary.tsv"
+    params:
+        tmp = lambda wc, output: output.vcf.replace(".vcf.gz", ".input.bcf"),
+        script = f"{workflow.basedir}/scripts/snv_filter.py",
+        sex = lambda wc: donor_config(wc.donor)["sex"],
+        settings = json.dumps(config["snv_filter"])
+    threads: 4
+    resources:
+        mem_mb = 16000,
+        runtime = lambda wc, attempt: 240 * attempt
+    log:
+        "logs/snv_filter/{donor}.log"
+    conda:
+        "envs/pgermlinepoly.yaml"
+    shell:
+        """
+        # the PON match uses the allele as well as the position; indels and '*' alleles are removed again as a safeguard
+        bcftools annotate -a {input.pon} -m +PON -Ou {input.vcf} 2> {log} \\
+            | bcftools view -v snps -Ob -o {params.tmp} 2>> {log}
+        python {params.script} --vcf {params.tmp} --out {output.vcf} --stats {output.stats} \\
+            --summary {output.summary} --sex {params.sex} --params '{params.settings}' 2>> {log}
+        bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
+        rm -f {params.tmp}
+        cat {output.summary} >> {log}
         """
