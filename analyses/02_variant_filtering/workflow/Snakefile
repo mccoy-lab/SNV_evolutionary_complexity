@@ -825,9 +825,15 @@ rule cna_mask_vcf:
                     }}
                 }}
                 # ledger: per sample, genotypes masked here, already missing (caller no-call) or called; only at
-                # records with an SNV allele (one-base REF and ALT), as the ledger tabulates SNVs only
-                snv = 0
-                if (length($4) == 1) {{ na = split($5, alt, ","); for (k = 1; k <= na; k++) if (alt[k] ~ /^[ACGTNacgtn]$/) snv = 1 }}
+                # records with an SNV allele, as the ledger tabulates SNVs only: an ALT as long as REF that differs
+                # from it at one base (a long-form SNV next to a deletion, e.g. CGTG>AGTG, counts)
+                snv = 0; na = split($5, alt, ","); ref = toupper($4)
+                for (k = 1; k <= na && !snv; k++) {{
+                    a = toupper(alt[k])
+                    if (length(a) != length(ref) || a !~ /^[ACGTN]+$/) continue
+                    nd = 0; for (c = 1; c <= length(ref); c++) if (substr(a, c, 1) != substr(ref, c, 1)) nd++
+                    snv = (nd == 1)
+                }}
                 for (i = 10; i <= NF && snv; i++) {{
                     if (i in hit) {{ cna[i, hit[i]]++; lv[hit[i]] = 1; continue }}
                     g = $i; sub(/:.*/, "", g)
@@ -858,7 +864,8 @@ rule cna_mask_vcf:
 
 checkpoint pgermlinepoly_input:
 # pGermlinePoly reads only biallelic SNP records, so multiallelic records are split into one biallelic record 
-# per ALT allele. Missing AD (the CNA-masked clones) is set to 0 reads (scripts/zero_missing_ad.awk).
+# per ALT allele. An SNV sharing a record with a deletion keeps the deletion's long REF after the split (e.g.
+# CGTG>AGTG); norm --atomize trims it to the one changed base (C>A), shifting POS if needed. 
     input:
         vcf = rules.cna_mask_vcf.output.vcf,
         tbi = rules.cna_mask_vcf.output.tbi
@@ -881,7 +888,8 @@ checkpoint pgermlinepoly_input:
     shell:
         """
         bcftools norm -m -any --threads {threads} -Ou {input.vcf} 2> {log} \\
-            | bcftools view -v snps 2>> {log} \\
+            | bcftools view -v snps -Ou 2>> {log} \\
+            | bcftools norm --atomize -Ov 2>> {log} \\
             | awk -f {params.awk} 2>> {log} \\
             | bcftools +fill-tags -Oz -o {output.vcf} -- -t 'INFO/DP:1=int(sum(FMT/DP))' 2>> {log}
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
