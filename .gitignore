@@ -12,9 +12,3 @@ run_nf.sh
 results/
 tmp/
 slurm_logs/
-
-# Nextflow
-.nextflow
-.nextflow.*
-work/
-trace.txt
