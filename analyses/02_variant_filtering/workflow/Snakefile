@@ -1035,6 +1035,8 @@ rule snv_filter_stats:
         cna_mask = rules.arm_cna.output.mask
     output:
         stats = temp(f"{OUT}/{{donor}}/snv_filter/chroms/{{donor}}.{{chrom}}.snv_filter_stats.npz")
+    wildcard_constraints:
+        chrom = "[^./]+"            # VCF contig names (chr1, ...), not the ASCAT names of the global constraint
     params:
         tmp = lambda wc, output: output.stats.replace(".npz", ".input.bcf"),
         script = f"{workflow.basedir}/scripts/snv_filter.py",
