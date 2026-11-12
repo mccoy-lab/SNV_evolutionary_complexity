@@ -33,6 +33,11 @@ Every donor in `config.yaml` runs independently. The pipeline also records what 
 9. **Filter ledger** (`filter_ledger`, `filter_ledger_plot`).
    - Each step writes a table of the alleles, samples, and genotypes it removes. These are collected into one ledger per donor.
    - *Note:* Each SNV allele is attributed to the first step it fails.
+10. **Phylogenetic input** (`phylo_input`). One record per PASS SNV site, the shared input for CellPhy ([03](../03_phylogenetic_inference/)) and stochastic character mapping ([04](../04_stochastic_character_mapping/)):
+    - Splitting a multiallelic record keeps only the likelihoods of each split record's own three genotypes, so a clone that is C/G at an A>C,G site looks heterozygous in both split records.
+    - Each PASS site is rebuilt from its original record in the CNA-masked VCF, which `pgermlinepoly_input` names in `INFO/OLD_MULTI` (split) or `INFO/OLD_ATOM` (atomized).
+    - Alleles are REF plus the PASS ALTs, as single bases. ALTs that failed a filter, deletions and `*` are dropped, and PL is subset to the genotypes among the kept alleles and rescaled.
+    - Biallelic sites come out with the same PL and GT as `snv_filter`'s PASS records; CNA-masked clones stay `./.`.
 
 #### SNV filters
 
@@ -79,6 +84,7 @@ Each donor's results are in `results/<donor>/`:
 | `snv_filter/<donor>.grch38.snv_filter.vcf.gz` | **Final call set:** biallelic SNVs, soft-masked in `FILTER` |
 | `snv_filter/<donor>.snv_filter_sites.tsv.gz` | The per-site statistics behind each filter |
 | `snv_filter/<donor>.snv_filter_summary.tsv` | Sites flagged by each filter |
+| `phylo/<donor>.grch38.snv_pass.vcf.gz` | **Input to CellPhy and SCM:** one record per PASS SNV site, multiallelic where several ALTs pass |
 | `ledger/<donor>.filter_ledger.tsv` | Alleles, samples and genotypes removed or retained at each step |
 | `ledger/<donor>.sample_fates.tsv` | One row per sample: its fate at sample removal, at the CNA mask and at PASS sites |
 | `ledger/<donor>.filter_alluvial.pdf` | Alluvial plot of the ledger (page 1: alleles; page 2: genotypes per clone) |
@@ -138,6 +144,7 @@ Each rule uses its own env from `workflow/envs/`, built automatically with `--us
 | `ledger_alleles.sh` | Counts the alleles each step removes or retains, for the ledger |
 | `filter_ledger.py` | Collects the per-step tables into the ledger and sample fates |
 | `plot_filter_alluvial.R` | Draws the filter ledger as an alluvial plot |
+| `phylo_input.py` | Rebuilds each PASS SNV site from its original multiallelic record, for CellPhy and SCM |
 
 ### Rule graph
 
@@ -206,4 +213,7 @@ flowchart TB
     pgermlinepoly -.-> filter_ledger
     snv_filter -.-> filter_ledger
     filter_ledger --> filter_ledger_plot
+
+    snv_filter --> phylo_input
+    cna_mask_vcf --> phylo_input
 ```

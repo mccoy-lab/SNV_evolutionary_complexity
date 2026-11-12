@@ -142,7 +142,8 @@ rule all:
     input:
         # expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz", donor=DONORS)
         expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz", donor="st2"),
-        expand(f"{OUT}/{{donor}}/ledger/{{donor}}.filter_alluvial.pdf", donor="st2")
+        expand(f"{OUT}/{{donor}}/ledger/{{donor}}.filter_alluvial.pdf", donor="st2"),
+        expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz", donor="st2")
 
 ## -- setup -- ##
 
@@ -887,9 +888,9 @@ checkpoint pgermlinepoly_input:
         "envs/pgermlinepoly.yaml"
     shell:
         """
-        bcftools norm -m -any --threads {threads} -Ou {input.vcf} 2> {log} \\
+        bcftools norm -m -any --old-rec-tag OLD_MULTI --threads {threads} -Ou {input.vcf} 2> {log} \\
             | bcftools view -v snps -Ou 2>> {log} \\
-            | bcftools norm --atomize -Ov 2>> {log} \\
+            | bcftools norm --atomize --old-rec-tag OLD_ATOM -Ov 2>> {log} \\
             | awk -f {params.awk} 2>> {log} \\
             | bcftools +fill-tags -Oz -o {output.vcf} -- -t 'INFO/DP:1=int(sum(FMT/DP))' 2>> {log}
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
@@ -1098,6 +1099,38 @@ rule snv_filter:
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
         rm -f {params.tmp}
         cat {output.summary} >> {log}
+        """
+
+## -- Phylogenetic input -- ##
+# One record per PASS SNV site, for CellPhy and stochastic character mapping: REF + the PASS ALTs as single bases,
+# with PL subset from the SNV's original multiallelic record in the CNA-masked VCF, so clones heterozygous for two
+# ALTs (1/2) keep their likelihoods. ALTs that failed a filter, deletions, and '*' are dropped.
+
+rule phylo_input:
+    input:
+        pass_vcf = rules.snv_filter.output.vcf,
+        pass_tbi = rules.snv_filter.output.tbi,
+        orig = rules.cna_mask_vcf.output.vcf,
+        orig_tbi = rules.cna_mask_vcf.output.tbi
+    output:
+        vcf = f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz",
+        tbi = f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz.tbi"
+    params:
+        script = f"{workflow.basedir}/scripts/phylo_input.py"
+    resources:
+        mem_mb = 8000,
+        runtime = lambda wc, attempt: 60 * attempt
+    log:
+        "logs/phylo_input/{donor}.log"
+    conda:
+        "envs/pgermlinepoly.yaml"
+    shell:
+        """
+        python {params.script} --pass-vcf {input.pass_vcf} --orig-vcf {input.orig} 2> {log} \\
+            | bcftools sort -Ou 2>> {log} \\
+            | bcftools +fill-tags -Oz -o {output.vcf} -- -t AC,AN 2>> {log}
+        bcftools index --tbi {output.vcf} 2>> {log}
+        echo "$(bcftools index -n {output.vcf}) PASS SNV sites" >> {log}
         """
 
 ## -- Filter ledger -- ##
