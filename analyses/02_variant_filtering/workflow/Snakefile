@@ -1101,6 +1101,63 @@ rule snv_filter:
         cat {output.summary} >> {log}
         """
 
+## -- Clonality -- ##
+# Sequoia's binomial mixture model (--mixmodel)
+
+rule clonality_counts:
+# Per clone and PASS autosomal SNV: alt reads and depth (DP, or ref + alt where DP is missing), where alt >= min_alt
+    input:
+        vcf = rules.snv_filter.output.vcf,
+        tbi = rules.snv_filter.output.tbi
+    output:
+        counts = temp(f"{OUT}/{{donor}}/clonality/{{donor}}.clonality_counts.tsv.gz"),
+        samples = temp(f"{OUT}/{{donor}}/clonality/{{donor}}.samples.txt")
+    params:
+        min_alt = config["clonality"]["min_alt"]
+    log:
+        "logs/clonality/{donor}.counts.log"
+    conda:
+        "envs/bcftools.yaml"
+    shell:
+        """
+        bcftools query -l {input.vcf} > {output.samples} 2> {log}
+        bcftools view -f PASS -Ou {input.vcf} 2>> {log} \\
+            | bcftools query -f '[%CHROM\\t%POS\\t%SAMPLE\\t%GT\\t%AD\\t%DP\\n]' 2>> {log} \\
+            | awk -F '\\t' -v OFS='\\t' -v m={params.min_alt} '
+                $1 !~ /^(chr)?([1-9]|1[0-9]|2[0-2])$/ || $4 ~ /[.]/ {{ next }}
+                {{
+                    split($5, ad, ",")
+                    if (ad[2] == "." || ad[2] + 0 < m) next
+                    nr = ($6 == ".") ? ad[1] + ad[2] : $6 + 0
+                    if (nr < ad[2] + 0) nr = ad[2] + 0
+                    print $1, $2, $3, ad[2], nr
+                }}' \\
+            | gzip > {output.counts}
+        echo "$(gzip -dc {output.counts} | wc -l) clone-site counts with >= {params.min_alt} alt reads" >> {log}
+        """
+
+rule clonality:
+    input:
+        counts = rules.clonality_counts.output.counts,
+        samples = rules.clonality_counts.output.samples
+    output:
+        table = f"{OUT}/{{donor}}/clonality/{{donor}}.clonality.tsv",
+        clonal = f"{OUT}/{{donor}}/clonality/{{donor}}.clonal_samples.txt",
+        pdf = f"{OUT}/{{donor}}/clonality/{{donor}}.clonality.pdf"
+    params:
+        script = f"{workflow.basedir}/scripts/clonality.R",
+        settings = json.dumps(config["clonality"])
+    log:
+        "logs/clonality/{donor}.log"
+    conda:
+        "envs/plot.yaml"
+    shell:
+        """
+        Rscript {params.script} {input.counts} {input.samples} '{params.settings}' \\
+            {output.table} {output.clonal} {output.pdf} 2> {log}
+        if [ ! -s {output.clonal} ]; then echo "no clonal clones left" >> {log}; exit 1; fi
+        """
+
 ## -- Phylogenetic input -- ##
 # One record per PASS SNV site, for CellPhy and stochastic character mapping: REF + the PASS ALTs as single bases,
 # with PL subset from the SNV's original multiallelic record in the CNA-masked VCF, so clones heterozygous for two
@@ -1111,10 +1168,14 @@ rule phylo_input:
         pass_vcf = rules.snv_filter.output.vcf,
         pass_tbi = rules.snv_filter.output.tbi,
         orig = rules.cna_mask_vcf.output.vcf,
-        orig_tbi = rules.cna_mask_vcf.output.tbi
+        orig_tbi = rules.cna_mask_vcf.output.tbi,
+        clonal = rules.clonality.output.clonal,
+        clonality = rules.clonality.output.table,
+        sf_ledger = rules.snv_filter.output.ledger
     output:
         vcf = f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz",
-        tbi = f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz.tbi"
+        tbi = f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz.tbi",
+        ledger = f"{LEDGER}.clonality.tsv"
     params:
         script = f"{workflow.basedir}/scripts/phylo_input.py"
     resources:
@@ -1128,20 +1189,38 @@ rule phylo_input:
         """
         python {params.script} --pass-vcf {input.pass_vcf} --orig-vcf {input.orig} 2> {log} \\
             | bcftools sort -Ou 2>> {log} \\
-            | bcftools +fill-tags -Oz -o {output.vcf} -- -t AC,AN 2>> {log}
+            | bcftools view -S {input.clonal} -Ou 2>> {log} \\
+            | bcftools +fill-tags -Ou -- -t AC,AN 2>> {log} \\
+            | bcftools view -i 'INFO/AC>0' -Oz -o {output.vcf} 2>> {log}
         bcftools index --tbi {output.vcf} 2>> {log}
-        echo "$(bcftools index -n {output.vcf}) PASS SNV sites" >> {log}
+        echo "$(wc -l < {input.clonal}) clonal clones kept" >> {log}
+        echo "$(bcftools index -n {output.vcf}) PASS SNV sites with an alt genotype among them" >> {log}
+
+        # ledger, the step after snv_filter's last (pass_sites):
+        #   sample: each clone kept (clonal) or removed (non_clonal, too_few_sites) by the clonality filter
+        #   allele: PASS SNV alleles (AC > 0, as counted at pass_sites) with no alt genotype among the clonal clones
+        step=$(awk -F '\\t' '$2 + 0 > m {{ m = $2 + 0 }} END {{ print m + 1 }}' {input.sf_ledger})
+        awk -F '\\t' -v OFS='\\t' -v d={wildcards.donor} -v s=$step '
+            NR == 1 {{ for (i = 1; i <= NF; i++) c[$i] = i; next }}
+            !seen[$c["sample"]]++ {{
+                print d, s, "clonality", "sample", ($c["clonal"] == "TRUE" ? "retained" : "removed"), $c["status"], ".", $c["sample"], 1
+            }}' {input.clonality} > {output.ledger}
+        n_pass=$(bcftools view -f PASS -i 'INFO/AC>0' -H {input.pass_vcf} | wc -l)
+        n_kept=$(bcftools norm -m -any -Ou {output.vcf} 2>> {log} | bcftools view -H | wc -l)
+        printf '%s\\t%s\\tclonality\\tallele\\tremoved\\tno_clonal_carrier\\tsnp\\t.\\t%s\\n' \\
+            {wildcards.donor} $step $((n_pass - n_kept)) >> {output.ledger}
+        printf '%s\\t%s\\tclonality\\tallele\\tretained\\t.\\tsnp\\t.\\t%s\\n' \\
+            {wildcards.donor} $step $((n_kept)) >> {output.ledger}
         """
 
 ## -- Filter ledger -- ##
 # What each filtering step does to the VCF
-#   steps: 0 input, 1 vqsr, 2 site_mask, 3 sample_removal, 4 allele_trim, 5 cna_mask, 6 snv_only, 7 pgermlinepoly,
-#          8.. one per snv_filter flag (in snv_filter.py order), then pass_sites (genotypes only)
 
 rule filter_ledger:
     input:
         tables = [f"{LEDGER}.{s}.tsv" for s in
-                  ("site_filter", "coverage_filter", "cna_mask", "snv_only", "pgermlinepoly", "snv_filter")]
+                  ("site_filter", "coverage_filter", "cna_mask", "snv_only", "pgermlinepoly", "snv_filter",
+                   "clonality")]
     output:
         ledger = f"{OUT}/{{donor}}/ledger/{{donor}}.filter_ledger.tsv",
         fates = f"{OUT}/{{donor}}/ledger/{{donor}}.sample_fates.tsv"

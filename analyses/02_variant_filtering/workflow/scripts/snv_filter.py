@@ -8,25 +8,27 @@ Every site is kept; failed filters are written to FILTER (soft mask), and the st
 
 Runs in two steps so the per-site work can be split across chromosomes:
   stats  (one job per chromosome) per-site statistics and raw p-values, saved as .npz
-  apply  (one job per donor) Benjamini-Hochberg over every site of the donor (germline, low_vaf,
+  apply  (one job per donor) Benjamini-Hochberg over every site of the donor (germline,
          alt_in_noncarriers), then the flags, soft-masked VCF, statistics TSV, summary and ledger.
 The other filters use only their own site. The results equal those of a single run over all sites.
 
 Per clone: NV = alt reads (AD), NR = depth (DP, or ref + alt reads where DP is missing), VAF = NV / NR.
-Missing clones (no genotype, including the CNA-masked clones, or no reads) are left out of every test and
-counted by the missing-data filter. In males, chrX and chrY outside the pseudoautosomal regions are
+Missing clones (no genotype, including the CNA-masked clones, or no reads) are left out of every test except
+the depth filter and counted by the missing-data filter. As in Sequoia, the mean depth counts every clone that
+is not CNA-masked (Sequoia's --cnv_samples), with no reads counted as depth 0. In males, chrX and chrY outside the pseudoautosomal regions are
 hemizygous: the expected VAF is 0.95, depth bounds are halved and VAF thresholds doubled (as in Sequoia).
 
 Filters (FILTER IDs):
-  depth             mean NR over non-missing clones <= min_depth or >= max_depth (Sequoia min_cov/max_cov)
+  depth             mean NR over clones not CNA-masked (no reads = 0) <= min_depth or >= max_depth (Sequoia
+                    min_cov/max_cov)
   germline          pooled VAF over non-missing clones not significantly below 0.5 (one-sided exact binomial;
                     BH across sites; flagged when log10(q) >= germline_log10q) (Sequoia, Amalgam)
   pgp_germline      pGermlinePoly posterior probability of germline polymorphism > pgp_germline
   bb_artifact       pGermlinePoly beta-binomial rho <= max_rho, at sites with alt reads in >= 2 clones (Sequoia)
   uninformative     no carrier, or every non-missing clone is a carrier (Amalgam low_het_var)
-  low_vaf           pooled VAF over clones with >= low_vaf_min_alt alt reads significantly below 0.5 (BH q <
-                    low_vaf_q) and below low_vaf_max (Sequoia low_vaf_in_pos_samples, Amalgam aberrant_AB and
-                    het_AB_threshold)
+  low_vaf           pooled VAF over clones with >= low_vaf_min_alt alt reads significantly below 0.5 (one-sided
+                    exact binomial, raw p <= low_vaf_p, no multiple-testing correction) (Sequoia
+                    low_vaf_in_pos_samples); sites with no such clone are not tested
   alt_in_noncarriers alt reads among non-carriers above an error rate of noncarrier_error x their depth
                     (one-sided Poisson; BH q < noncarrier_q) (Amalgam high_alt_in_ref)
   missing           share of clones missing >= max_missing (Amalgam missing_data)
@@ -179,7 +181,6 @@ def collect(vcf_path, P, male, cna_path, expected=None, interval=60.0):
         NV, NR = nv[ok], nr[ok]
         VAF = NV / NR
 
-        mean_depth = NR.mean() if n_ok else np.nan
 
         # pooled germline test over non-missing clones
         x, tot = NV.sum(), NR.sum()
@@ -218,6 +219,9 @@ def collect(vcf_path, P, male, cna_path, expected=None, interval=60.0):
                     in_cna[i] = True
         else:
             in_cna = np.isnan(dp)
+        # mean depth over clones not CNA-masked, clones with no reads or no depth counted as 0 (Sequoia)
+        depth_clones = ~in_cna
+        mean_depth = np.nan_to_num(nr[depth_clones], nan=0.0).mean() if depth_clones.any() else np.nan
         gt_state.append(np.where(called, 0, np.where(in_cna, 2, 1)).astype(np.int8))
 
         pp = v.INFO.get("ppGermlinePoly")
@@ -271,12 +275,12 @@ def apply(args):
     f = lambda c: S[c].astype(float) if m else np.array([])
     log.info(f"{m:,} sites from {len(chunks)} chromosomes, {len(samples)} clones")
 
-    germ_q, low_q, non_q = bh(f("germline_p")), bh(f("low_vaf_p")), bh(f("noncarrier_p"))
+    germ_q, non_q = bh(f("germline_p")), bh(f("noncarrier_p"))
     with np.errstate(divide="ignore", invalid="ignore"):
         germ_log10q = np.log10(germ_q)
     log.info("Benjamini-Hochberg over all sites: " + ", ".join(
         f"{k} {int((~np.isnan(q)).sum()):,} tested" for k, q in
-        (("germline", germ_q), ("low_vaf", low_q), ("alt_in_noncarriers", non_q))))
+        (("germline", germ_q), ("alt_in_noncarriers", non_q))))
     dps = f("dp_scale")
     flags = {
         "depth": ~((f("mean_depth") > P["min_depth"] * dps) & (f("mean_depth") < P["max_depth"] * dps)),
@@ -284,7 +288,7 @@ def apply(args):
         "pgp_germline": f("pgp_germline_prob") > P["pgp_germline"],
         "bb_artifact": (f("rhobeta") <= P["max_rho"]) & (f("n_alt_clones") >= 2),
         "uninformative": (f("n_carriers") == 0) | (f("n_carriers") == f("n_informative")),
-        "low_vaf": (low_q < P["low_vaf_q"]) & (f("low_vaf") < P["low_vaf_max"] * f("vaf_scale")),
+        "low_vaf": f("low_vaf_p") <= P["low_vaf_p"],                 # raw p, as in Sequoia
         "alt_in_noncarriers": non_q < P["noncarrier_q"],
         "missing": f("n_missing") / np.maximum(f("n_clones"), 1) >= P["max_missing"],
         "min_informative": f("n_informative") < P["min_informative"],
@@ -320,7 +324,7 @@ def apply(args):
     prog.report(final=True)
 
     # ---- statistics and summary ----
-    extra = {"germline_q": germ_q, "low_vaf_q": low_q, "noncarrier_q": non_q}
+    extra = {"germline_q": germ_q, "noncarrier_q": non_q}
     out_cols = [c for c in cols if c not in ("dp_scale", "vaf_scale")]
     log.info(f"writing {args.stats}")
     prog = Progress("statistics rows", m, args.log_interval)

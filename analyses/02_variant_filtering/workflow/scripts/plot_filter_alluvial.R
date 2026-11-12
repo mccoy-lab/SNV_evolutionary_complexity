@@ -90,6 +90,9 @@ if (nrow(gt)) {
                       reason == "no_call", "missing (no-call)",
                       default = "missing (CNA mask)")]
   gt[, where := ifelse(step == "cna_mask", "All sites, at the CNA mask", "Final PASS sites")]
+  # clones removed by the clonality filter are marked
+  gone <- led[level == "sample" & step == "clonality" & status == "removed", sample]
+  gt[sample %in% gone, sample := paste0(sample, " *")]
   g <- gt[, .(n = sum(n)), by = .(sample, where, class)]
   g[, frac := n / sum(n), by = .(sample, where)]
   g[, class := factor(class, levels = c("missing (CNA mask)", "missing (no-call)", "called"))]
@@ -99,7 +102,8 @@ if (nrow(gt)) {
     scale_fill_manual(values = c("called" = greys[6],
                                  setNames(cvd_palette(8)[c(1, 4)], c("missing (CNA mask)", "missing (no-call)"))), name = NULL) +
     scale_y_continuous(labels = label_percent()) +
-    labs(x = NULL, y = "Genotypes", title = paste0(donor, ": genotypes per clone")) +
+    labs(x = NULL, y = "Genotypes", title = paste0(donor, ": genotypes per clone"),
+         caption = if (length(gone)) "* removed by the clonality filter (not in the phylogenetic input)") +
     theme_cowplot(font_size = 10) +
     theme(axis.text.x = element_text(angle = 45, hjust = 1), strip.background = element_blank(),
           strip.text = element_text(face = "bold", hjust = 0))

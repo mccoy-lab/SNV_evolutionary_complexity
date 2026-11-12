@@ -85,8 +85,8 @@ pgermlinepoly:
   threads: 4
 
 snv_filter:
-  min_depth: 10                   # [Sequoia min_cov]: mean depth over non-missing clones must be above this (depth)
-  max_depth: 500                  # [Sequoia max_cov]: mean depth over non-missing clones must be below this (depth)
+  min_depth: 10                   # [Sequoia min_cov]: mean depth over clones not CNA-masked (no reads = 0) must be above this (depth)
+  max_depth: 500                  # [Sequoia max_cov]: mean depth over clones not CNA-masked (no reads = 0) must be below this (depth)
   germline_log10q: -5             # [Sequoia germline_cutoff]: pooled binomial test vs VAF 0.5 (0.95 male X/Y), BH; flag germline when log10(q) >= this (germline)
   pgp_germline: 0.95              # [pGermlinePoly]: threshold on the posterior probability of germline polymorphism to flag as probable germline (pgp_germline)
   max_rho: 0.1                    # [Sequoia snv_rho]: flag beta-binomial rhobeta at or below this at sites with alt reads in >= 2 clones (bb_artifact)
@@ -94,13 +94,20 @@ snv_filter:
   vaf_present: 0.3                # [Sequoia vaf_present]: minimum VAF for a clone to count as a carrier
   vaf_absent: 0.1                 # [Sequoia vaf_absent]: VAF below which a clone counts as a non-carrier (alt_in_noncarriers)
   low_vaf_min_alt: 3              # [Sequoia low_vaf_in_pos_samples define_pos]: clones with at least this many alt reads are pooled for the low-VAF test (low_vaf)
-  low_vaf_q: 0.001                # [Sequoia low_vaf_in_pos_samples]: pooled VAF tested vs 0.5, BH; low_vaf requires q below this ...
-  low_vaf_max: 0.333              # [Amalgam het_AB_threshold]: ... and the pooled VAF below this (low_vaf)
+  low_vaf_p: 0.001                # [Sequoia low_vaf_in_pos_samples]: pooled VAF tested vs 0.5 (0.95 hemizygous); flag when the raw p is at or below this (low_vaf)
   noncarrier_error: 0.01          # [Amalgam high_alt_in_ref]: expected alt-read rate in non-carriers; Poisson mean = this x their total depth (alt_in_noncarriers)
   noncarrier_q: 0.05              # [Amalgam high_alt_in_ref]: flag excess alt reads in non-carriers when the BH q is below this (alt_in_noncarriers)
   max_missing: 0.2                # [Amalgam missing_data]: flag sites where this share or more of clones is missing, CNA-masked clones included (missing)
   min_informative: 3              # [this pipeline]: flag sites with fewer non-missing clones than this (min_informative)
   min_gq: 30                      # [Amalgam lowGQ]: flag when median GQ over clones with reads, or over carriers, is below this (low_gq)
+
+# Clonality: Sequoia's binomial mixture model (--mixmodel)
+clonality:
+  min_alt: 4                      # alt reads for a site to enter a clone's mixture (also the truncation point)
+  min_sites: 5                    # clones with this many sites or fewer are not fit and not kept
+  max_components: 3               # components (k) fit; k is chosen by BIC
+  min_vaf: 0.4                    # major-component VAF a clone must exceed to be clonal
+  seed: 1                         # k-means starting values are random; seeded per clone
 
 # Dataset paths and libraries
 #   sex:               M or F

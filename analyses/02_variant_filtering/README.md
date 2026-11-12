@@ -33,7 +33,12 @@ Every donor in `config.yaml` runs independently. The pipeline also records what 
 9. **Filter ledger** (`filter_ledger`, `filter_ledger_plot`).
    - Each step writes a table of the alleles, samples, and genotypes it removes. These are collected into one ledger per donor.
    - *Note:* Each SNV allele is attributed to the first step it fails.
-10. **Phylogenetic input** (`phylo_input`). One record per PASS SNV site, the shared input for CellPhy ([03](../03_phylogenetic_inference/)) and stochastic character mapping ([04](../04_stochastic_character_mapping/)):
+   - The last step is the clonality filter: the clones it removes, and the PASS SNV alleles left with no alt genotype among the clonal clones (`no_clonal_carrier`), which are not in the phylogenetic input.
+10. **Clonality** (`clonality_counts`, `clonality`). Sequoia's binomial mixture model (`--mixmodel`)
+    - Per clone, the VAFs at PASS autosomal SNVs where it has at least `min_alt` (4) alt reads are fit with a binomial mixture, truncated below `min_alt`. $k \in 1,2,3$ tried, $k$ selected with BIC.
+    - A clone is isogenic when its major component (the one with the largest weight) has a VAF above `min_vaf` (0.40). Clones with `min_sites` (5) or fewer sites are not fit and, as in shortTL, are not kept.
+    - Non-isogenic clones are removed from the phylogenetic input only.
+11. **Phylogenetic input** (`phylo_input`). One record per PASS SNV site, the shared input for CellPhy ([03](../03_phylogenetic_inference/)) and stochastic character mapping ([04](../04_stochastic_character_mapping/)):
     - Splitting a multiallelic record keeps only the likelihoods of each split record's own three genotypes, so a clone that is C/G at an A>C,G site looks heterozygous in both split records.
     - Each PASS site is rebuilt from its original record in the CNA-masked VCF, which `pgermlinepoly_input` names in `INFO/OLD_MULTI` (split) or `INFO/OLD_ATOM` (atomized).
     - Alleles are REF plus the PASS ALTs, as single bases. ALTs that failed a filter, deletions and `*` are dropped, and PL is subset to the genotypes among the kept alleles and rescaled.
@@ -45,12 +50,12 @@ All thresholds are in the `snv_filter` section of `config.yaml`. In the table be
 
 | FILTER | Flags a site when | Default |
 |---|---|---|
-| `depth` | the mean $N_R$ over non-missing clones is ≤ `min_depth` or ≥ `max_depth` | `min_depth` = 10, `max_depth` = 500 |
+| `depth` | the mean $N_R$ over clones that are not CNA-masked, counting clones with no reads as 0 (as Sequoia does), is $le$ `min_depth` or $\ge$ `max_depth` | `min_depth` = 10, `max_depth` = 500 |
 | `germline` | the pooled VAF is not significantly below 0.5 (exact binomial, BH; log10 $q \ge$  `germline_log10q`) | `germline_log10q` = −5 |
 | `pgp_germline` | the `pGermlinePoly` posterior probability of a germline polymorphism is $>$ `pgp_germline` | `pgp_germline` = 0.95 |
 | `bb_artifact` | the beta-binomial $\rho$ is $\le$ `max_rho`, at sites with $N_V > 0$ in $\ge 2$ clones | `max_rho` = 0.1 |
 | `uninformative` | no clone is a carrier, or every is a carrier | - |
-| `low_vaf` | the pooled VAF of clones with $N_V \ge$ `low_vaf_min_alt` is significantly below 0.5 (BH $q <$ `low_vaf_q`) and below `low_vaf_max` | `low_vaf_q` = 0.001, `low_vaf_max` = 0.333, `low_vaf_min_alt` = 3 |
+| `low_vaf` | the pooled VAF of clones with $N_V \ge$ `low_vaf_min_alt` is significantly below 0.5 (exact binomial, raw $p \le$ `low_vaf_p`, no multiple-testing correction, as in Sequoia); sites with no such clone are not tested | `low_vaf_p` = 0.001, `low_vaf_min_alt` = 3 |
 | `alt_in_noncarriers` | non-carriers have more alt reads than an error rate of `noncarrier_error` explains (Poisson, BH $q <$ `noncarrier_q`) | `noncarrier_error` = 0.01, `noncarrier_q` = 0.05 |
 | `missing` | the share of missing data (CNA-mask included) is $\ge$ `max_missing` | `max_missing` = 0.2 |
 | `min_informative` | fewer than `min_informative` clones are non-missing | `min_informative` = 3 |
@@ -84,10 +89,13 @@ Each donor's results are in `results/<donor>/`:
 | `snv_filter/<donor>.grch38.snv_filter.vcf.gz` | **Final call set:** biallelic SNVs, soft-masked in `FILTER` |
 | `snv_filter/<donor>.snv_filter_sites.tsv.gz` | The per-site statistics behind each filter |
 | `snv_filter/<donor>.snv_filter_summary.tsv` | Sites flagged by each filter |
-| `phylo/<donor>.grch38.snv_pass.vcf.gz` | **Input to CellPhy and SCM:** one record per PASS SNV site, multiallelic where several ALTs pass |
+| `phylo/<donor>.grch38.snv_pass.vcf.gz` | **Input to CellPhy and SCM:** one record per PASS SNV site, multiallelic where several ALTs pass, clonal clones only |
+| `clonality/<donor>.clonality.tsv` | Per clone: sites used, mixture components (weight, VAF), the major component, and whether the clone is clonal |
+| `clonality/<donor>.clonal_samples.txt` | The clones kept for the phylogenetic input |
+| `clonality/<donor>.clonality.pdf` | Each clone's VAF histogram with its fitted components |
 | `ledger/<donor>.filter_ledger.tsv` | Alleles, samples and genotypes removed or retained at each step |
-| `ledger/<donor>.sample_fates.tsv` | One row per sample: its fate at sample removal, at the CNA mask and at PASS sites |
-| `ledger/<donor>.filter_alluvial.pdf` | Alluvial plot of the ledger (page 1: alleles; page 2: genotypes per clone) |
+| `ledger/<donor>.sample_fates.tsv` | One row per sample: its fate at sample removal, its clonality outcome (`clonal`, `non_clonal`, `too_few_sites`), and its genotypes at the CNA mask and at PASS sites |
+| `ledger/<donor>.filter_alluvial.pdf` | Alluvial plot of the ledger (page 1: alleles, ending at the clonality filter; page 2: genotypes per clone, with clones removed as non-clonal marked `*`) |
 | `site_filter/`, `coverage_filter/`, `cna_mask/`, `pgermlinepoly/` | The VCF after each intermediate step |
 | `coverage/<donor>.library_coverage.tsv` | Per-clone median depth and pass/fail |
 | `ascat/<clone>/`, `cnv/` | ASCAT fits, segments, and per-arm CNA calls and mask |
@@ -130,7 +138,7 @@ Each rule uses its own env from `workflow/envs/`, built automatically with `--us
 | `coverage.yaml` | `mosdepth` library coverage |
 | `ascat.yaml` | `alleleCounter` + `ASCAT` |
 | `pgermlinepoly.yaml` | `pGermlinePoly` (pip install from a pinned git commit) and the SNV filter |
-| `plot.yaml` | the alluvial plot (`ggplot2`, `ggalluvial`, `cowplot`, `colorspace`) |
+| `plot.yaml` | the alluvial plot and the clonality mixture model (`ggplot2`, `ggalluvial`, `cowplot`, `colorspace`) |
 
 ### Scripts
 
@@ -144,6 +152,7 @@ Each rule uses its own env from `workflow/envs/`, built automatically with `--us
 | `ledger_alleles.sh` | Counts the alleles each step removes or retains, for the ledger |
 | `filter_ledger.py` | Collects the per-step tables into the ledger and sample fates |
 | `plot_filter_alluvial.R` | Draws the filter ledger as an alluvial plot |
+| `clonality.R` | Sequoia's binomial mixture model per clone, to remove non-clonal clones |
 | `phylo_input.py` | Rebuilds each PASS SNV site from its original multiallelic record, for CellPhy and SCM |
 
 ### Rule graph
@@ -212,8 +221,12 @@ flowchart TB
     pgermlinepoly_input -.-> filter_ledger
     pgermlinepoly -.-> filter_ledger
     snv_filter -.-> filter_ledger
+    phylo_input -.-> filter_ledger
     filter_ledger --> filter_ledger_plot
 
+    snv_filter --> clonality_counts
+    clonality_counts --> clonality
+    clonality --> phylo_input
     snv_filter --> phylo_input
     cna_mask_vcf --> phylo_input
 ```

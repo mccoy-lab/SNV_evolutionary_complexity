@@ -12,7 +12,7 @@ Outputs
   ledger:       every step in order. Allele rows: removed by reason, and retained derived as the previous step's
                 retained minus this step's removals (each allele is removed once, at the first step it fails), so
                 the flows of an alluvial plot follow from it. Sample and genotype rows are copied as they are.
-  sample_fates: one row per sample: its fate at sample removal, and its genotypes at the CNA mask and at PASS sites.
+  sample_fates: one row per sample: its fate at sample removal and its genotypes at the CNA mask + PASS sites.
 The derived retained counts are checked against the steps that measured them; differences go to the log.
 """
 
@@ -71,7 +71,8 @@ def main(tables, ledger_out, fates_out, log_out):
             fh.write("\t".join(map(str, r)) + "\n")
 
     # per-sample fates
-    fate = {r["sample"]: (r["status"], r["reason"]) for r in rows if r["level"] == "sample"}
+    fate = {r["sample"]: (r["status"], r["reason"]) for r in rows if r["level"] == "sample" and r["step"] != "clonality"}
+    clonality = {r["sample"]: r["reason"] for r in rows if r["level"] == "sample" and r["step"] == "clonality"}
     gt = defaultdict(lambda: defaultdict(int))
     for r in rows:
         if r["level"] == "genotype":
@@ -79,10 +80,10 @@ def main(tables, ledger_out, fates_out, log_out):
             gt[r["sample"]][key] += r["n"]
     gcols = sorted({k for s in gt.values() for k in s})
     with open(fates_out, "w") as fh:
-        fh.write("\t".join(["sample", "status", "reason"] + gcols) + "\n")
-        for s in sorted(set(fate) | set(gt)):
+        fh.write("\t".join(["sample", "status", "reason", "clonality"] + gcols) + "\n")
+        for s in sorted(set(fate) | set(gt) | set(clonality)):
             st, rs = fate.get(s, ("retained", "clone"))
-            fh.write("\t".join([s, st, rs] + [str(gt[s].get(k, 0)) if s in gt else "NA" for k in gcols]) + "\n")
+            fh.write("\t".join([s, st, rs, clonality.get(s, "NA")] + [str(gt[s].get(k, 0)) if s in gt else "NA" for k in gcols]) + "\n")
 
     with open(log_out, "w") as fh:
         fh.write("\n".join(log) + ("\n" if log else "") + f"{len(log)} retained-count mismatches\n")
