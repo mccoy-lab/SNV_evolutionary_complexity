@@ -6,4 +6,6 @@ dependencies:
   - r-data.table
   - r-ggplot2
   - r-ggalluvial
+  - r-cowplot
+  - r-colorspace
   - r-scales

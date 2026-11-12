@@ -1053,8 +1053,10 @@ rule snv_filter_stats:
         # the PON match uses the allele as well as the position; indels and '*' alleles are removed again as a safeguard
         bcftools annotate -r {wildcards.chrom} -a {input.pon} -m +PON -Ou {input.vcf} 2> {log} \\
             | bcftools view -v snps -Ob -o {params.tmp} 2>> {log}
+        # sites on this chromosome (from the index), for the progress percentage and ETA in the log
+        n=$(bcftools index -s {input.vcf} | awk -v c={wildcards.chrom} '$1 == c {{print $3}}')
         python {params.script} stats --vcf {params.tmp} --out {output.stats} --sex {params.sex} \\
-            --params '{params.settings}' --cna-mask {input.cna_mask} 2>> {log}
+            --params '{params.settings}' --cna-mask {input.cna_mask} --expected ${{n:-0}} 2>> {log}
         rm -f {params.tmp}
         """
 

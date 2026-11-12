@@ -39,8 +39,10 @@ Carrier: NV >= carrier_min_alt and VAF >= vaf_present. Non-carrier: VAF < vaf_ab
 import argparse
 import gzip
 import json
+import logging
 import math
 import sys
+import time
 
 import numpy as np
 from cyvcf2 import VCF, Writer
@@ -59,6 +61,43 @@ FILTERS = {
     "low_gq": "Low median GQ over clones with reads or over carriers",
     "pon": "Site and allele present in the 1000 Genomes panel of normals",
 }
+
+log = logging.getLogger("snv_filter")
+
+
+class Progress:
+    """Logs a progress line at most every `interval` seconds: done, share of the expected total, rate, ETA."""
+
+    def __init__(self, what, total=None, interval=60.0):
+        self.what, self.total, self.interval = what, total or None, interval
+        self.start = self.last = time.monotonic()
+        self.done = 0
+
+    def tick(self, where=""):
+        self.done += 1
+        now = time.monotonic()
+        if now - self.last >= self.interval:
+            self.last = now
+            self.report(where)
+
+    def report(self, where="", final=False):
+        el = time.monotonic() - self.start
+        rate = self.done / el if el > 0 else float("nan")
+        msg = f"{self.what}: {self.done:,}"
+        if self.total:
+            msg += f" / {self.total:,} ({100 * self.done / self.total:.1f}%)"
+        msg += f", {rate:,.0f}/s, {fmt_time(el)} elapsed"
+        if self.total and not final and rate > 0:
+            msg += f", ~{fmt_time(max(self.total - self.done, 0) / rate)} left"
+        if where:
+            msg += f", at {where}"
+        log.info(msg + (" (done)" if final else ""))
+
+
+def fmt_time(sec):
+    sec = int(sec)
+    return f"{sec // 3600}h{sec // 60 % 60:02d}m" if sec >= 3600 else f"{sec // 60}m{sec % 60:02d}s"
+
 
 # hg38 pseudoautosomal regions (1-based, inclusive - from GRC)
 PAR = {"chrX": [(10001, 2781479), (155701383, 156030895)], "chrY": [(10001, 2781479), (56887903, 57217415)]}
@@ -97,7 +136,7 @@ def int_field(v, name, n):
     return a
 
 
-def collect(vcf_path, P, male, cna_path):
+def collect(vcf_path, P, male, cna_path, expected=None, interval=60.0):
     """Pass 1 over one VCF (e.g. one chromosome): per-site statistics and raw p-values, no flags."""
     vcf = VCF(vcf_path)
     n = len(vcf.samples)
@@ -113,7 +152,11 @@ def collect(vcf_path, P, male, cna_path):
                 f = line.rstrip("\n").split("\t")
                 if len(f) >= 4 and f[3] in col:
                     cna.setdefault(f[0], []).append((int(f[1]), int(f[2]), col[f[3]]))
+    log.info(f"per-site statistics: {vcf_path}, {n} clones, sex {'M' if male else 'F'}, "
+             f"{sum(map(len, cna.values()))} CNA mask regions, ~{expected or '?'} sites expected")
+    prog = Progress("sites", expected, interval)
     for v in vcf:
+        prog.tick(f"{v.CHROM}:{v.POS}")
         if not v.is_snp or len(v.ALT) != 1:
             sys.exit(f"{v.CHROM}:{v.POS} {v.REF}>{','.join(v.ALT)} is not a biallelic SNV")
         hemi = hemizygous(v.CHROM, v.POS, male)
@@ -188,6 +231,7 @@ def collect(vcf_path, P, male, cna_path):
             nx, nexp, non_p, med_gq, med_gq_car, bool(v.INFO.get("PON")),
         ))
     vcf.close()
+    prog.report(final=True)
 
     cols = ["chrom", "pos", "ref", "alt", "hemizygous", "n_clones", "n_missing", "n_informative", "mean_depth",
             "dp_scale", "pooled_vaf", "germline_p", "pgp_germline_prob", "rhobeta", "n_alt_clones", "n_carriers",
@@ -202,15 +246,19 @@ def collect(vcf_path, P, male, cna_path):
 
 def stats(args):
     """Scatter: per-site statistics for one chromosome, saved exactly (npz) for the gather."""
-    S = collect(args.vcf, json.loads(args.params), args.sex == "M", args.cna_mask)
+    S = collect(args.vcf, json.loads(args.params), args.sex == "M", args.cna_mask, args.expected, args.log_interval)
     with open(args.out, "wb") as fh:
         np.savez_compressed(fh, **S)
+    log.info(f"wrote {args.out}")
 
 
 def apply(args):
     """Gather: BH over every site of the donor, flags, soft-masked VCF, statistics, summary and ledger."""
     P = json.loads(args.params)
-    chunks = [dict(np.load(c)) for c in args.chunks]
+    chunks = []
+    for c in args.chunks:
+        chunks.append(dict(np.load(c)))
+        log.info(f"loaded {c}: {len(chunks[-1]['pos']):,} sites")
     samples = list(chunks[0]["samples"]) if chunks else []
     if any(list(c["samples"]) != samples for c in chunks):
         sys.exit("chunks disagree on the sample order")
@@ -221,10 +269,14 @@ def apply(args):
     ac_pos = np.concatenate([x["ac_pos"] for x in full]) if full else np.array([], bool)
     G = np.vstack([x["gt_state"] for x in full]) if full else np.zeros((0, len(samples)), np.int8)
     f = lambda c: S[c].astype(float) if m else np.array([])
+    log.info(f"{m:,} sites from {len(chunks)} chromosomes, {len(samples)} clones")
 
     germ_q, low_q, non_q = bh(f("germline_p")), bh(f("low_vaf_p")), bh(f("noncarrier_p"))
     with np.errstate(divide="ignore", invalid="ignore"):
         germ_log10q = np.log10(germ_q)
+    log.info("Benjamini-Hochberg over all sites: " + ", ".join(
+        f"{k} {int((~np.isnan(q)).sum()):,} tested" for k, q in
+        (("germline", germ_q), ("low_vaf", low_q), ("alt_in_noncarriers", non_q))))
     dps = f("dp_scale")
     flags = {
         "depth": ~((f("mean_depth") > P["min_depth"] * dps) & (f("mean_depth") < P["max_depth"] * dps)),
@@ -242,6 +294,8 @@ def apply(args):
     names = list(FILTERS)
     F = np.column_stack([flags[k] for k in names]) if m else np.zeros((0, len(names)), bool)
     labels = [";".join(k for k, b in zip(names, row) if b) or "PASS" for row in F]
+    log.info(f"flags: PASS {sum(l == 'PASS' for l in labels):,}; " +
+             ", ".join(f"{k} {int(F[:, j].sum()):,}" for j, k in enumerate(names)))
 
     # ---- pass 2: soft-masked VCF ----
     vcf = VCF(args.vcf)
@@ -250,8 +304,11 @@ def apply(args):
     vcf.add_to_header("##snv_filter=<Description=\"Site-wise SNV filter (SomaticFilterAmalgam.R + Sequoia + "
                       "pGermlinePoly + 1KGP PON); settings: " + "; ".join(f"{k}={P[k]}" for k in P) + "\">")
     w = Writer(args.out, vcf, mode="wz")
+    log.info(f"writing {args.out}")
+    prog = Progress("VCF records", m, args.log_interval)
     i = -1
     for i, v in enumerate(vcf):
+        prog.tick(f"{v.CHROM}:{v.POS}")
         if i >= m or (v.CHROM, v.POS, v.ALT[0]) != (S["chrom"][i], S["pos"][i], S["alt"][i]):
             sys.exit(f"VCF record {i + 1} ({v.CHROM}:{v.POS}) does not match the per-chromosome statistics")
         v.FILTER = labels[i]
@@ -260,18 +317,23 @@ def apply(args):
     vcf.close()
     if i + 1 != m:
         sys.exit(f"the VCF has {i + 1} records but the per-chromosome statistics have {m}")
+    prog.report(final=True)
 
     # ---- statistics and summary ----
     extra = {"germline_q": germ_q, "low_vaf_q": low_q, "noncarrier_q": non_q}
     out_cols = [c for c in cols if c not in ("dp_scale", "vaf_scale")]
+    log.info(f"writing {args.stats}")
+    prog = Progress("statistics rows", m, args.log_interval)
     with gzip.open(args.stats, "wt") as fh:
         fh.write("\t".join(out_cols[:4] + ["filter"] + out_cols[4:] + list(extra)) + "\n")
         for i in range(m):
+            prog.tick()
             vals = [S[c][i] for c in out_cols] + [extra[k][i] for k in extra]
             vals = [("NA" if isinstance(x, float) and math.isnan(x) else
                      f"{x:.6g}" if isinstance(x, (float, np.floating)) else
                      str(int(x)) if isinstance(x, (bool, np.bool_)) else str(x)) for x in vals]
             fh.write("\t".join(vals[:4] + [labels[i]] + vals[4:]) + "\n")
+    prog.report(final=True)
     with open(args.summary, "w") as fh:
         fh.write("filter\tn_sites\tn_only_filter\n")
         fh.write(f"total\t{m}\t\n")
@@ -296,6 +358,8 @@ def apply(args):
             for i, smp in enumerate(samples):
                 for code, status, reason in ((0, "retained", "called"), (2, "masked", "cna_mask"), (1, "missing", "no_call")):
                     fh.write(f"{d}\t{step}\tpass_sites\tgenotype\t{status}\t{reason}\t.\t{smp}\t{int((Gp[:, i] == code).sum())}\n")
+        log.info(f"wrote {args.ledger}")
+    log.info("done")
 
 
 def main():
@@ -309,6 +373,7 @@ def main():
     a.add_argument("--cna-mask", help="CNA mask BED (chrom, start, end, sample, level) used by the CNA-mask step; "
                    "for the ledger, missing genotypes inside a clone's regions count as CNA-masked, others as no-calls "
                    "(without it: missing DP counts as CNA-masked)")
+    a.add_argument("--expected", type=int, help="number of sites expected, for the progress percentage and ETA")
     a.set_defaults(func=stats)
     b = sub.add_parser("apply", help="gather: BH over all sites, flags, VCF, statistics, summary and ledger")
     b.add_argument("--vcf", required=True, help="every site of the donor, in the order of --chunks")
@@ -321,7 +386,11 @@ def main():
     b.add_argument("--donor", default=".", help="donor name for the ledger")
     b.add_argument("--ledger-step", type=int, default=8, help="ledger step number of the first flag")
     b.set_defaults(func=apply)
+    for p in (a, b):
+        p.add_argument("--log-interval", type=float, default=60.0, help="seconds between progress lines (default 60)")
     args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr, datefmt="%Y-%m-%d %H:%M:%S",
+                        format=f"%(asctime)s snv_filter {args.cmd}: %(message)s")
     args.func(args)
 
 
