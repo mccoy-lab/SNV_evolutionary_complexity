@@ -66,12 +66,8 @@ coverage:
   min_median_depth: 8             # median depth required to be kept for ASCAT+
 
 # Arm-level CNA mask. From ASCAT's fitted copy number, per clone and chromosome arm:
-#   segmented span: the part of the arm covered by any ASCAT segment
-#   altered frac:   the part of the segmented span in segments whose state is not neutral (gain, loss, cnloh,
-#                   imbalance relative to the clone's rounded ploidy)
-# Clones without an ASCAT fit have no copy number and are not masked.
 cna_mask:
-  min_arm_frac: 0.8               # altered share of the arm's segmented span
+  min_arm_frac: 0.8               # altered share of the arm's segmented span to count as 'large CNA'
   min_segmented_frac: 0.5         # an arm is assessable when segments cover at least this share of its length
 
 pgermlinepoly:
