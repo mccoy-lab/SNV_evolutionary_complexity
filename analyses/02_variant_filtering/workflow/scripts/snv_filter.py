@@ -6,6 +6,12 @@ Site-wise SNV filter combining SomaticFilterAmalgam.R (mccoy-lab/shortTL_hematop
 Input: a biallelic SNV VCF (multiallelic sites split) carrying pGermlinePoly's INFO fields and an INFO/PON flag.
 Every site is kept; failed filters are written to FILTER (soft mask), and the statistics behind them to a TSV.
 
+Runs in two steps so the per-site work can be split across chromosomes:
+  stats  (one job per chromosome) per-site statistics and raw p-values, saved as .npz
+  apply  (one job per donor) Benjamini-Hochberg over every site of the donor (germline, low_vaf,
+         alt_in_noncarriers), then the flags, soft-masked VCF, statistics TSV, summary and ledger.
+The other filters use only their own site. The results equal those of a single run over all sites.
+
 Per clone: NV = alt reads (AD), NR = depth (DP, or ref + alt reads where DP is missing), VAF = NV / NR.
 Missing clones (no genotype, including the CNA-masked clones, or no reads) are left out of every test and
 counted by the missing-data filter. In males, chrX and chrY outside the pseudoautosomal regions are
@@ -91,36 +97,18 @@ def int_field(v, name, n):
     return a
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--vcf", required=True)
-    ap.add_argument("--out", required=True, help="soft-masked VCF (bgzipped)")
-    ap.add_argument("--stats", required=True, help="per-site statistics (TSV, gzipped)")
-    ap.add_argument("--summary", required=True, help="sites per filter (TSV)")
-    ap.add_argument("--sex", required=True, choices=["M", "F"])
-    ap.add_argument("--params", required=True, help="snv_filter settings as a JSON object")
-    ap.add_argument("--ledger", help="filter-ledger table to write (optional)")
-    ap.add_argument("--donor", default=".", help="donor name for the ledger")
-    ap.add_argument("--ledger-step", type=int, default=8, help="ledger step number of the first flag")
-    ap.add_argument("--cna-mask", help="CNA mask BED (chrom, start, end, sample, level) used by the CNA-mask step; "
-                    "for the ledger, missing genotypes inside a clone's regions count as CNA-masked, others as no-calls "
-                    "(without it: missing DP counts as CNA-masked)")
-    args = ap.parse_args()
-
-    P = json.loads(args.params)
-    male = args.sex == "M"
-
-    # ---- pass 1: per-site statistics ----
-    vcf = VCF(args.vcf)
+def collect(vcf_path, P, male, cna_path):
+    """Pass 1 over one VCF (e.g. one chromosome): per-site statistics and raw p-values, no flags."""
+    vcf = VCF(vcf_path)
     n = len(vcf.samples)
+    samples = list(vcf.samples)
     rows = []
     ac_pos = []                                # INFO/AC > 0 (alleles left with no carrier by the CNA mask: AC = 0)
     gt_state = []                              # per clone: 0 called, 1 missing (no-call), 2 missing (CNA-masked)
-    samples = list(vcf.samples)
     cna = {}                                   # chrom -> [(start, end, sample index)], BED start 0-based
-    if args.cna_mask:
+    if cna_path:
         col = {s: i for i, s in enumerate(samples)}
-        with open(args.cna_mask) as fh:
+        with open(cna_path) as fh:
             for line in fh:
                 f = line.rstrip("\n").split("\t")
                 if len(f) >= 4 and f[3] in col:
@@ -180,7 +168,7 @@ def main():
         ac = v.INFO.get("AC")
         ac = ac[0] if isinstance(ac, tuple) else ac
         ac_pos.append(ac is None or ac > 0)
-        if args.cna_mask:
+        if cna_path:
             in_cna = np.zeros(n, bool)
             for s, e, i in cna.get(v.CHROM, ()):
                 if s < v.POS <= e:
@@ -206,7 +194,32 @@ def main():
             "n_noncarriers", "n_low_vaf_clones", "low_vaf", "low_vaf_p", "vaf_scale", "noncarrier_alt",
             "noncarrier_expected", "noncarrier_p", "median_gq", "median_gq_carriers", "pon"]
     S = {c: np.array([r[i] for r in rows]) for i, c in enumerate(cols)}
-    m = len(rows)
+    S["ac_pos"] = np.array(ac_pos, bool)
+    S["gt_state"] = np.vstack(gt_state) if rows else np.zeros((0, n), np.int8)
+    S["samples"] = np.array(samples)
+    return S
+
+
+def stats(args):
+    """Scatter: per-site statistics for one chromosome, saved exactly (npz) for the gather."""
+    S = collect(args.vcf, json.loads(args.params), args.sex == "M", args.cna_mask)
+    with open(args.out, "wb") as fh:
+        np.savez_compressed(fh, **S)
+
+
+def apply(args):
+    """Gather: BH over every site of the donor, flags, soft-masked VCF, statistics, summary and ledger."""
+    P = json.loads(args.params)
+    chunks = [dict(np.load(c)) for c in args.chunks]
+    samples = list(chunks[0]["samples"]) if chunks else []
+    if any(list(c["samples"]) != samples for c in chunks):
+        sys.exit("chunks disagree on the sample order")
+    full = [c for c in chunks if len(c["pos"])]
+    cols = [k for k in chunks[0] if k not in ("samples", "ac_pos", "gt_state")] if chunks else []
+    m = sum(len(c["pos"]) for c in full)
+    S = {c: np.concatenate([x[c] for x in full]) if full else np.array([]) for c in cols}
+    ac_pos = np.concatenate([x["ac_pos"] for x in full]) if full else np.array([], bool)
+    G = np.vstack([x["gt_state"] for x in full]) if full else np.zeros((0, len(samples)), np.int8)
     f = lambda c: S[c].astype(float) if m else np.array([])
 
     germ_q, low_q, non_q = bh(f("germline_p")), bh(f("low_vaf_p")), bh(f("noncarrier_p"))
@@ -237,11 +250,16 @@ def main():
     vcf.add_to_header("##snv_filter=<Description=\"Site-wise SNV filter (SomaticFilterAmalgam.R + Sequoia + "
                       "pGermlinePoly + 1KGP PON); settings: " + "; ".join(f"{k}={P[k]}" for k in P) + "\">")
     w = Writer(args.out, vcf, mode="wz")
+    i = -1
     for i, v in enumerate(vcf):
+        if i >= m or (v.CHROM, v.POS, v.ALT[0]) != (S["chrom"][i], S["pos"][i], S["alt"][i]):
+            sys.exit(f"VCF record {i + 1} ({v.CHROM}:{v.POS}) does not match the per-chromosome statistics")
         v.FILTER = labels[i]
         w.write_record(v)
     w.close()
     vcf.close()
+    if i + 1 != m:
+        sys.exit(f"the VCF has {i + 1} records but the per-chromosome statistics have {m}")
 
     # ---- statistics and summary ----
     extra = {"germline_q": germ_q, "low_vaf_q": low_q, "noncarrier_q": non_q}
@@ -263,12 +281,11 @@ def main():
             fh.write(f"{k}\t{int(F[:, j].sum()) if m else 0}\t{only}\n")
 
     # ---- filter ledger ----
-    # Alleles with AC > 0 (the CNA mask's are attributed there) are assigned to the first flag they fail. 
+    # Alleles with AC > 0 (the CNA mask's are attributed there) are assigned to the first flag they fail.
     # Then annotate each clone's genotypes: called, missing inside its CNA mask regions (CNA-masked), or otherwise missing (caller no-call).
     if args.ledger:
         d, s0 = args.donor, args.ledger_step
-        remaining = np.array(ac_pos, bool)
-        G = np.vstack(gt_state) if m else np.zeros((0, len(samples)), np.int8)
+        remaining = ac_pos.copy()
         with open(args.ledger, "w") as fh:
             for j, k in enumerate(names):
                 fh.write(f"{d}\t{s0 + j}\t{k}\tallele\tremoved\t{k}\tsnp\t.\t{int((remaining & F[:, j]).sum())}\n")
@@ -279,6 +296,33 @@ def main():
             for i, smp in enumerate(samples):
                 for code, status, reason in ((0, "retained", "called"), (2, "masked", "cna_mask"), (1, "missing", "no_call")):
                     fh.write(f"{d}\t{step}\tpass_sites\tgenotype\t{status}\t{reason}\t.\t{smp}\t{int((Gp[:, i] == code).sum())}\n")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("stats", help="scatter: per-site statistics for one chromosome")
+    a.add_argument("--vcf", required=True, help="the chromosome's SNVs, annotated with INFO/PON")
+    a.add_argument("--out", required=True, help="per-site statistics (.npz)")
+    a.add_argument("--sex", required=True, choices=["M", "F"])
+    a.add_argument("--params", required=True, help="snv_filter settings as a JSON object")
+    a.add_argument("--cna-mask", help="CNA mask BED (chrom, start, end, sample, level) used by the CNA-mask step; "
+                   "for the ledger, missing genotypes inside a clone's regions count as CNA-masked, others as no-calls "
+                   "(without it: missing DP counts as CNA-masked)")
+    a.set_defaults(func=stats)
+    b = sub.add_parser("apply", help="gather: BH over all sites, flags, VCF, statistics, summary and ledger")
+    b.add_argument("--vcf", required=True, help="every site of the donor, in the order of --chunks")
+    b.add_argument("--chunks", required=True, nargs="+", help="per-chromosome statistics from 'stats', in VCF order")
+    b.add_argument("--out", required=True, help="soft-masked VCF (bgzipped)")
+    b.add_argument("--stats", required=True, help="per-site statistics (TSV, gzipped)")
+    b.add_argument("--summary", required=True, help="sites per filter (TSV)")
+    b.add_argument("--params", required=True, help="snv_filter settings as a JSON object")
+    b.add_argument("--ledger", help="filter-ledger table to write (optional)")
+    b.add_argument("--donor", default=".", help="donor name for the ledger")
+    b.add_argument("--ledger-step", type=int, default=8, help="ledger step number of the first flag")
+    b.set_defaults(func=apply)
+    args = ap.parse_args()
+    args.func(args)
 
 
 if __name__ == "__main__":

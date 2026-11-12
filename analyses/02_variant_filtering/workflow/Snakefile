@@ -1020,13 +1020,52 @@ rule pgermlinepoly:
 
 ## -- Site-wise SNV filter -- ##
 
-rule snv_filter:
+def snv_filter_chunks(wildcards):
+    # per-chromosome snv_filter statistics, once pgermlinepoly_input has listed the chromosomes (in VCF order)
+    chroms = open(checkpoints.pgermlinepoly_input.get(donor=wildcards.donor).output.chroms).read().split()
+    return expand(rules.snv_filter_stats.output.stats, donor=wildcards.donor, chrom=chroms)
+
+rule snv_filter_stats:
+# Scatter: per-site statistics and raw p-values for one chromosome (no flags)
     input:
         vcf = rules.pgermlinepoly.output.vcf,
         tbi = rules.pgermlinepoly.output.tbi,
         pon = rules.download_1kgp_pon.output.vcf,
         pon_tbi = rules.download_1kgp_pon.output.tbi,
         cna_mask = rules.arm_cna.output.mask
+    output:
+        stats = temp(f"{OUT}/{{donor}}/snv_filter/chroms/{{donor}}.{{chrom}}.snv_filter_stats.npz")
+    params:
+        tmp = lambda wc, output: output.stats.replace(".npz", ".input.bcf"),
+        script = f"{workflow.basedir}/scripts/snv_filter.py",
+        sex = lambda wc: donor_config(wc.donor)["sex"],
+        settings = json.dumps(config["snv_filter"])
+    threads: 1
+    resources:
+        mem_mb = 8000,
+        runtime = lambda wc, attempt: 120 * attempt
+    log:
+        "logs/snv_filter/{donor}/{chrom}.log"
+    conda:
+        "envs/pgermlinepoly.yaml"
+    shell:
+        """
+        # the PON match uses the allele as well as the position; indels and '*' alleles are removed again as a safeguard
+        bcftools annotate -r {wildcards.chrom} -a {input.pon} -m +PON -Ou {input.vcf} 2> {log} \\
+            | bcftools view -v snps -Ob -o {params.tmp} 2>> {log}
+        python {params.script} stats --vcf {params.tmp} --out {output.stats} --sex {params.sex} \\
+            --params '{params.settings}' --cna-mask {input.cna_mask} 2>> {log}
+        rm -f {params.tmp}
+        """
+
+rule snv_filter:
+# Gather: BH over every site, flags, soft-masked VCF, statistics, summary and ledger
+    input:
+        stats = snv_filter_chunks,
+        vcf = rules.pgermlinepoly.output.vcf,
+        tbi = rules.pgermlinepoly.output.tbi,
+        pon = rules.download_1kgp_pon.output.vcf,
+        pon_tbi = rules.download_1kgp_pon.output.tbi
     output:
         vcf = f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz",
         tbi = f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz.tbi",
@@ -1036,24 +1075,22 @@ rule snv_filter:
     params:
         tmp = lambda wc, output: output.vcf.replace(".vcf.gz", ".input.bcf"),
         script = f"{workflow.basedir}/scripts/snv_filter.py",
-        sex = lambda wc: donor_config(wc.donor)["sex"],
         settings = json.dumps(config["snv_filter"])
     threads: 4
     resources:
         mem_mb = 16000,
-        runtime = lambda wc, attempt: 240 * attempt
+        runtime = lambda wc, attempt: 120 * attempt
     log:
         "logs/snv_filter/{donor}.log"
     conda:
         "envs/pgermlinepoly.yaml"
     shell:
         """
-        # the PON match uses the allele as well as the position; indels and '*' alleles are removed again as a safeguard
         bcftools annotate -a {input.pon} -m +PON -Ou {input.vcf} 2> {log} \\
             | bcftools view -v snps -Ob -o {params.tmp} 2>> {log}
-        python {params.script} --vcf {params.tmp} --out {output.vcf} --stats {output.stats} \\
-            --summary {output.summary} --sex {params.sex} --params '{params.settings}' \\
-            --ledger {output.ledger} --donor {wildcards.donor} --ledger-step 8 --cna-mask {input.cna_mask} 2>> {log}
+        python {params.script} apply --vcf {params.tmp} --chunks {input.stats} --out {output.vcf} \\
+            --stats {output.stats} --summary {output.summary} --params '{params.settings}' \\
+            --ledger {output.ledger} --donor {wildcards.donor} --ledger-step 8 2>> {log}
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
         rm -f {params.tmp}
         cat {output.summary} >> {log}
