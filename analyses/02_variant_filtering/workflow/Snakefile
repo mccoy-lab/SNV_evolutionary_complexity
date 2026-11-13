@@ -143,6 +143,7 @@ rule all:
         # expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz", donor=DONORS)
         expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz", donor="st2"),
         expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.snv_filter_plots.pdf", donor="st2"),
+        expand(f"{OUT}/{{donor}}/read_filter/{{donor}}.read_filter_plots.pdf", donor="st2"),
         expand(f"{OUT}/{{donor}}/ledger/{{donor}}.filter_alluvial.pdf", donor="st2"),
         expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz", donor="st2"),
         expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.synthetic_germline.vcf.gz", donor="st2")
@@ -1123,14 +1124,110 @@ rule snv_filter_plot:
         Rscript {params.script} {input.stats} '{params.settings}' {output.pdf} &> {log}
         """
 
+## -- Read-level filter -- ##
+# Alignment of the reads carrying each snv_filter PASS allele, pooled over its carrier clones (after CaVEMan's
+# ASMD/CLPM flags).
+
+def clone_bams(wildcards):
+    # BAM and index of every clone that passed the coverage filter (the samples of the snv_filter VCF)
+    clones = open(checkpoints.coverage_collect.get(donor=wildcards.donor).output.passed).read().split()
+    return {s: [bam_path(wildcards.donor, s), bam_index(wildcards.donor, s)] for s in clones}
+
+def read_metrics_chunks(wildcards):
+    # per-chromosome read metrics, in VCF order (as snv_filter_chunks)
+    chroms = open(checkpoints.pgermlinepoly_input.get(donor=wildcards.donor).output.chroms).read().split()
+    return expand(rules.read_metrics.output.metrics, donor=wildcards.donor, chrom=chroms)
+
+rule read_metrics:
+# Scatter: read metrics of the PASS alleles on one chromosome
+    input:
+        vcf = rules.snv_filter.output.vcf,
+        tbi = rules.snv_filter.output.tbi,
+        bams = lambda wc: [f for pair in clone_bams(wc).values() for f in pair]
+    output:
+        metrics = temp(f"{OUT}/{{donor}}/read_filter/chroms/{{donor}}.{{chrom}}.read_metrics.tsv.gz")
+    wildcard_constraints:
+        chrom = "[^./]+"            # VCF contig names, as in snv_filter_stats
+    params:
+        script = f"{workflow.basedir}/scripts/read_filter.py",
+        sex = lambda wc: donor_config(wc.donor)["sex"],
+        bams = lambda wc: json.dumps(clone_bams(wc)),
+        carrier = json.dumps({**{k: config["snv_filter"][k] for k in ("carrier_min_alt", "vaf_present")},
+                              **{k: config["read_filter"][k] for k in ("min_read_mapq", "min_base_qual")}})
+    threads: 1
+    resources:
+        mem_mb = 4000,
+        runtime = lambda wc, attempt: 120 * attempt
+    log:
+        "logs/read_filter/{donor}/{chrom}.log"
+    conda:
+        "envs/read_filter.yaml"
+    shell:
+        """
+        python {params.script} metrics --vcf {input.vcf} --chrom {wildcards.chrom} --bams '{params.bams}' \\
+            --sex {params.sex} --params '{params.carrier}' --out {output.metrics} 2> {log}
+        """
+
+rule read_filter:
+# Gather: flags, soft-masked VCF of the snv_filter PASS alleles, statistics, summary and ledger
+    input:
+        vcf = rules.snv_filter.output.vcf,
+        tbi = rules.snv_filter.output.tbi,
+        chunks = read_metrics_chunks,
+        sf_ledger = rules.snv_filter.output.ledger
+    output:
+        vcf = f"{OUT}/{{donor}}/read_filter/{{donor}}.grch38.read_filter.vcf.gz",
+        tbi = f"{OUT}/{{donor}}/read_filter/{{donor}}.grch38.read_filter.vcf.gz.tbi",
+        stats = f"{OUT}/{{donor}}/read_filter/{{donor}}.read_metrics.tsv.gz",
+        summary = f"{OUT}/{{donor}}/read_filter/{{donor}}.read_filter_summary.tsv",
+        ledger = f"{LEDGER}.read_filter.tsv"
+    params:
+        script = f"{workflow.basedir}/scripts/read_filter.py",
+        settings = json.dumps(config["read_filter"])
+    resources:
+        mem_mb = 8000,
+        runtime = lambda wc, attempt: 60 * attempt
+    log:
+        "logs/read_filter/{donor}.log"
+    conda:
+        "envs/read_filter.yaml"
+    shell:
+        """
+        # ledger steps follow snv_filter's last
+        step=$(awk -F '\\t' '$2 + 0 > m {{ m = $2 + 0 }} END {{ print m + 1 }}' {input.sf_ledger})
+        python {params.script} apply --vcf {input.vcf} --chunks {input.chunks} --params '{params.settings}' \\
+            --out {output.vcf} --stats {output.stats} --summary {output.summary} \\
+            --ledger {output.ledger} --donor {wildcards.donor} --ledger-step $step 2> {log}
+        bcftools index --tbi {output.vcf} 2>> {log}
+        cat {output.summary} >> {log}
+        """
+
+rule read_filter_plot:
+# One panel per read-level flag: distribution of its metric, stacked by allele fate, with the threshold
+    input:
+        stats = rules.read_filter.output.stats
+    output:
+        pdf = f"{OUT}/{{donor}}/read_filter/{{donor}}.read_filter_plots.pdf"
+    params:
+        script = f"{workflow.basedir}/scripts/plot_read_filter.R",
+        settings = json.dumps(config["read_filter"])
+    log:
+        "logs/read_filter/{donor}.plot.log"
+    conda:
+        "envs/plot.yaml"
+    shell:
+        """
+        Rscript {params.script} {input.stats} '{params.settings}' {output.pdf} &> {log}
+        """
+
 ## -- Clonality -- ##
 # Sequoia's binomial mixture model (--mixmodel)
 
 rule clonality_counts:
 # Per clone and PASS autosomal SNV: alt reads and depth (DP, or ref + alt where DP is missing), where alt >= min_alt
     input:
-        vcf = rules.snv_filter.output.vcf,
-        tbi = rules.snv_filter.output.tbi
+        vcf = rules.read_filter.output.vcf,
+        tbi = rules.read_filter.output.tbi
     output:
         counts = temp(f"{OUT}/{{donor}}/clonality/{{donor}}.clonality_counts.tsv.gz"),
         samples = temp(f"{OUT}/{{donor}}/clonality/{{donor}}.samples.txt")
@@ -1187,13 +1284,14 @@ rule clonality:
 
 rule phylo_input:
     input:
-        pass_vcf = rules.snv_filter.output.vcf,
-        pass_tbi = rules.snv_filter.output.tbi,
+        pass_vcf = rules.read_filter.output.vcf,
+        pass_tbi = rules.read_filter.output.tbi,
         orig = rules.cna_mask_vcf.output.vcf,
         orig_tbi = rules.cna_mask_vcf.output.tbi,
         clonal = rules.clonality.output.clonal,
         clonality = rules.clonality.output.table,
-        sf_ledger = rules.snv_filter.output.ledger
+        sf_ledger = rules.snv_filter.output.ledger,
+        rf_ledger = rules.read_filter.output.ledger
     output:
         vcf = f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz",
         tbi = f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz.tbi",
@@ -1218,10 +1316,10 @@ rule phylo_input:
         echo "$(wc -l < {input.clonal}) clonal clones kept" >> {log}
         echo "$(bcftools index -n {output.vcf}) PASS SNV sites with an alt genotype among them" >> {log}
 
-        # ledger, the step after snv_filter's last (pass_sites):
+        # ledger, the step after the read filter's last (snv_filter's pass_sites if every read flag is off):
         #   sample: each clone kept (clonal) or removed (non_clonal, too_few_sites) by the clonality filter
-        #   allele: PASS SNV alleles (AC > 0, as counted at pass_sites) with no alt genotype among the clonal clones
-        step=$(awk -F '\\t' '$2 + 0 > m {{ m = $2 + 0 }} END {{ print m + 1 }}' {input.sf_ledger})
+        #   allele: read_filter PASS SNV alleles (AC > 0) with no alt genotype among the clonal clones
+        step=$(awk -F '\\t' '$2 + 0 > m {{ m = $2 + 0 }} END {{ print m + 1 }}' {input.sf_ledger} {input.rf_ledger})
         awk -F '\\t' -v OFS='\\t' -v d={wildcards.donor} -v s=$step '
             NR == 1 {{ for (i = 1; i <= NF; i++) c[$i] = i; next }}
             !seen[$c["sample"]]++ {{
@@ -1266,7 +1364,7 @@ rule filter_ledger:
     input:
         tables = [f"{LEDGER}.{s}.tsv" for s in
                   ("site_filter", "coverage_filter", "cna_mask", "snv_only", "pgermlinepoly", "snv_filter",
-                   "clonality")]
+                   "read_filter", "clonality")]
     output:
         ledger = f"{OUT}/{{donor}}/ledger/{{donor}}.filter_ledger.tsv",
         fates = f"{OUT}/{{donor}}/ledger/{{donor}}.sample_fates.tsv"

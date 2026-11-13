@@ -30,20 +30,24 @@ Every donor in `config.yaml` runs independently. The pipeline also records what 
    - **Gather:** one job per donor applies Benjamini–Hochberg over all of the donor's sites, sets the flags, and writes the outputs.
    - Every site is kept. Failed filters go in the `FILTER` VCF field (i.e., soft masked).
    - The filters are listed below.
-9. **Filter ledger** (`filter_ledger`, `filter_ledger_plot`).
+9. **Read-level filter** (`read_metrics`, `read_filter`, `read_filter_plot`). 
+   - **Scatter:** one job per chromosome reads the BAMs of each PASS allele's carrier clones (carriers as in `snv_filter`) and pools their mutant reads. Unmapped, secondary, supplementary, duplicate and QC-fail reads are skipped, and so are reads with MAPQ $<$ `min_read_mapq` (30) or base quality $<$ `min_base_qual` (25) at the site. Each fragment counts once (the first mate that passes).
+   - **Gather:** one job per donor sets the flags and writes a VCF of the `snv_filter` PASS alleles only, soft-masked in `FILTER`, which `clonality` and `phylo_input` read.
+   - At a multiallelic site each ALT is tested on its own reads, so a failing ALT is dropped and the other ALT can still pass.
+10. **Filter ledger** (`filter_ledger`, `filter_ledger_plot`).
    - Each step writes a table of the alleles, samples, and genotypes it removes. These are collected into one ledger per donor.
    - *Note:* Each SNV allele is attributed to the first step it fails.
    - The last step is the clonality filter: the clones it removes, and the PASS SNV alleles left with no alt genotype among the clonal clones (`no_clonal_carrier`), which are not in the phylogenetic input.
-10. **Clonality** (`clonality_counts`, `clonality`). Sequoia's binomial mixture model (`--mixmodel`)
+11. **Clonality** (`clonality_counts`, `clonality`). Sequoia's binomial mixture model (`--mixmodel`)
     - Per clone, the VAFs at PASS autosomal SNVs where it has at least `min_alt` (4) alt reads are fit with a binomial mixture, truncated below `min_alt`. $k \in 1,2,3$ tried, $k$ selected with BIC.
     - A clone is isogenic when its major component (the one with the largest weight) has a VAF above `min_vaf` (0.40). Clones with `min_sites` (5) or fewer sites are not fit and, as in shortTL, are not kept.
     - Non-isogenic clones are removed from the phylogenetic input only.
-11. **Phylogenetic input** (`phylo_input`). One record per PASS SNV site, the shared input for CellPhy ([03](../03_phylogenetic_inference/)) and stochastic character mapping ([04](../04_stochastic_character_mapping/)):
+12. **Phylogenetic input** (`phylo_input`). One record per PASS SNV site, the shared input for CellPhy ([03](../03_phylogenetic_inference/)) and stochastic character mapping ([04](../04_stochastic_character_mapping/)):
     - Splitting a multiallelic record keeps only the likelihoods of each split record's own three genotypes, so a clone that is C/G at an A>C,G site looks heterozygous in both split records.
     - Each PASS site is rebuilt from its original record in the CNA-masked VCF, which `pgermlinepoly_input` names in `INFO/OLD_MULTI` (split) or `INFO/OLD_ATOM` (atomized).
     - Alleles are REF plus the PASS ALTs, as single bases. ALTs that failed a filter, deletions and `*` are dropped, and PL is subset to the genotypes among the kept alleles and rescaled.
     - Biallelic sites come out with the same PL and GT as `snv_filter`'s PASS records; CNA-masked clones stay `./.`.
-12. **Synthetic germline** (`synthetic_germline`). The phylogenetic input plus a `synthetic_germline` sample, to root the tree:
+13. **Synthetic germline** (`synthetic_germline`). The phylogenetic input plus a `synthetic_germline` sample, to root the tree:
     - Every site left is putatively somatic, so the donor's germline is homozygous reference at all of them. The sample is `0/0` at every record, with GQ `config['synthetic_germline']['gq']` (99).
     - PL is 0 for `0/0` and the GQ for every other genotype, one value per genotype of the record's alleles. DP is the median clone DP at the site, AD puts it all on REF, and AC/AN are recomputed.
     - Used to root the CellPhy tree. After this, it should be dropped from the VCF and the tree entirely.
@@ -73,6 +77,22 @@ A clone is a carrier when $N_V \ge$ `carrier_min_alt` and VAF $\ge$ `vaf_present
 
 In males, chrX and chrY outside the pseudoautosomal regions are treated as hemizygous, as in Sequoia: the expected VAF is 0.95, the depth bounds are halved and the VAF thresholds are doubled.
 
+#### Read-level flags
+
+All thresholds are in the `read_filter` section of `config.yaml`; a threshold set to `null` turns its flag off. Every metric is over the mutant reads pooled across the allele's carrier clones.
+
+| FILTER | Flags an allele when | Default |
+|---|---|---|
+| `few_mut_reads` | fewer than `min_mut_reads` mutant reads (too few for the medians) | 4 |
+| `asmd` | the median alignment-score deficit of mutant reads is $>$ `max_as_deficit` (ASMD $\ge$ 140) | 11 |
+| `clpm` | the median soft-clipped bases of mutant reads is $>$ `max_clip_median` (CLPM = 0) | 0 |
+| `mut_mapq` | the median MAPQ of mutant reads is $<$ `min_mut_mapq` (CaVEMan MQ uses the mean); reads below `min_read_mapq` are already not counted | off |
+| `read_end` | the median distance of the mutant base from the nearer read end is $<$ `min_pos_median` (CaVEMan RP) | off |
+| `low_bq` | the share of mutant bases with base quality $\ge$ 25 is $<$ `min_bq25_frac` (CaVEMan DTH); always passes while `min_base_qual` $\ge$ 25 | off |
+| `strand` | at alleles with $\ge$ `strand_min_reads` mutant reads, the minor strand has $<$ `strand_min_frac` of them | off |
+
+The flags that are off are still measured, and `read_filter_plots.pdf` shows their distributions, to help choose thresholds. The `AS` deficit assumes BWA alignments with `AS` tags; alleles whose mutant reads have no `AS` tag are not tested by `asmd`.
+
 ### Inputs
 
 | Config key | Description |
@@ -94,6 +114,10 @@ Each donor's results are in `results/<donor>/`:
 | `snv_filter/<donor>.snv_filter_sites.tsv.gz` | The per-site statistics behind each filter |
 | `snv_filter/<donor>.snv_filter_summary.tsv` | Sites flagged by each filter |
 | `snv_filter/<donor>.snv_filter_plots.pdf` | One panel per filter: histogram of the statistic it thresholds, stacked by site fates |
+| `read_filter/<donor>.grch38.read_filter.vcf.gz` | The `snv_filter` PASS alleles, soft-masked by the read-level flags in `FILTER`; its PASS alleles are the input to clonality and the phylogenetic input |
+| `read_filter/<donor>.read_metrics.tsv.gz` | The per-allele mutant-read metrics behind each read-level flag |
+| `read_filter/<donor>.read_filter_summary.tsv` | Alleles flagged by each read-level flag |
+| `read_filter/<donor>.read_filter_plots.pdf` | One panel per read-level flag: histogram of its metric, stacked by allele fate; plus mutant vs REF alignment-score deficit |
 | `phylo/<donor>.grch38.snv_pass.vcf.gz` | **Input to CellPhy and SCM:** one record per PASS SNV site, multiallelic where several ALTs pass, clonal clones only |
 | `phylo/<donor>.grch38.snv_pass.synthetic_germline.vcf.gz` | The phylogenetic input plus a `synthetic_germline` sample (`0/0` at every site), to root the CellPhy tree |
 | `clonality/<donor>.clonality.tsv` | Per clone: sites used, mixture components (weight, VAF), the major component, and whether the clone is clonal |
@@ -144,6 +168,7 @@ Each rule uses its own env from `workflow/envs/`, built automatically with `--us
 | `coverage.yaml` | `mosdepth` library coverage |
 | `ascat.yaml` | `alleleCounter` + `ASCAT` |
 | `pgermlinepoly.yaml` | `pGermlinePoly` (pip install from a pinned git commit) and the SNV filter |
+| `read_filter.yaml` | The read-level filter (`pysam`, `cyvcf2`) |
 | `plot.yaml` | the alluvial plot and the clonality mixture model (`ggplot2`, `ggalluvial`, `cowplot`, `colorspace`) |
 
 ### Scripts
@@ -159,6 +184,8 @@ Each rule uses its own env from `workflow/envs/`, built automatically with `--us
 | `filter_ledger.py` | Collects the per-step tables into the ledger and sample fates |
 | `plot_filter_alluvial.R` | Draws the filter ledger as an alluvial plot |
 | `plot_snv_filter.R` | Plots the effect of each SNV filter from the per-site statistics |
+| `read_filter.py` | The read-level filter: `metrics` (per chromosome, from the BAMs) and `apply` (per donor) |
+| `plot_read_filter.R` | Plots the effect of each read-level flag from the per-allele read metrics |
 | `clonality.R` | Sequoia's binomial mixture model per clone, to remove non-clonal clones |
 | `phylo_input.py` | Rebuilds each PASS SNV site from its original multiallelic record, for CellPhy and SCM |
 | `synthetic_germline.py` | Adds a synthetic `0/0` germline sample to the phylogenetic input, to root the tree |
@@ -229,14 +256,20 @@ flowchart TB
     pgermlinepoly_input -.-> filter_ledger
     pgermlinepoly -.-> filter_ledger
     snv_filter -.-> filter_ledger
+    read_filter -.-> filter_ledger
     phylo_input -.-> filter_ledger
     filter_ledger --> filter_ledger_plot
 
-    snv_filter --> clonality_counts
+    snv_filter --> read_metrics[[read_metrics]]
+    coverage_collect --> read_metrics
+    read_metrics --> read_filter
+    snv_filter --> read_filter
+    read_filter --> read_filter_plot
+    read_filter --> clonality_counts
     snv_filter --> snv_filter_plot
     clonality_counts --> clonality
     clonality --> phylo_input
-    snv_filter --> phylo_input
+    read_filter --> phylo_input
     cna_mask_vcf --> phylo_input
     phylo_input --> synthetic_germline
 ```

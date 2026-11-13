@@ -1,0 +1,10 @@
+name: vf_read_filter
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.12
+  - pysam
+  - cyvcf2
+  - numpy
+  - bcftools

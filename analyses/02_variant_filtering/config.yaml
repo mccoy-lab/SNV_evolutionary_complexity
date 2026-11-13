@@ -109,6 +109,19 @@ clonality:
   min_vaf: 0.33                   # major-component VAF a clone must exceed to be clonal
   seed: 1                         # k-means starting values are random; seeded per clone
 
+# Read-level filter of the snv_filter PASS alleles (rules read_metrics, read_filter)
+read_filter:
+  min_read_mapq: 30               # reads counted: MAPQ >= this (Sequoia: cgpVAF -mq 30)
+  min_base_qual: 25               # reads counted: base quality at the site >= this (Sequoia: cgpVAF -bq 25)
+  min_mut_reads: 4                # few_mut_reads: fewer mutant reads than this
+  max_as_deficit: 11              # asmd: median (read length - AS) of mutant reads above this (ASMD >= 140 at 151 bp)
+  max_clip_median: 0              # clpm: median soft-clipped bases of mutant reads above this
+  min_mut_mapq: null              # mut_mapq: median MAPQ of mutant reads below this (reads below min_read_mapq are already not counted)
+  min_pos_median: null            # read_end: median distance of the mutant base from the nearer read end below this (e.g. 10)
+  min_bq25_frac: null             # low_bq: share of mutant bases with base quality >= 25 below this (moot while min_base_qual >= 25)
+  strand_min_reads: 8             # strand: tested at alleles with at least this many mutant reads
+  strand_min_frac: null           # strand: minor-strand share of mutant reads below this (e.g. 0.1)
+
 # Synthetic germline 
 synthetic_germline:
   gq: 99                          # GQ of the synthetic germline genotype (0/0)
