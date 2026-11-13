@@ -953,7 +953,7 @@ rule pgermlinepoly_chrom:
         ])
     threads: PGP["threads"]
     resources:
-        mem_mb = 16000,
+        mem_mb = 64000,
         runtime = lambda wc, attempt: 240 * attempt
     log:
         main = "logs/pgermlinepoly/{donor}/{chrom}.log",
