@@ -8,7 +8,6 @@ suppressPackageStartupMessages({
   library(ggalluvial)
   library(cowplot)
   library(colorspace)
-  library(scales)
 })
 
 args <- commandArgs(trailingOnly = TRUE)
@@ -82,34 +81,6 @@ p1 <- ggplot(lodes, aes(x = x, stratum = stratum, alluvium = cohort, y = n, fill
   theme(axis.text.x = element_text(angle = 45, hjust = 1), plot.subtitle = element_text(size = 9),
         legend.position = "right")
 
-## ---- page 2: genotypes per clone ----
-gt <- led[level == "genotype"]
-p2 <- NULL
-if (nrow(gt)) {
-  gt[, class := fcase(reason == "called", "called",
-                      reason == "no_call", "missing (no-call)",
-                      default = "missing (CNA mask)")]
-  gt[, where := ifelse(step == "cna_mask", "All sites, at the CNA mask", "Final PASS sites")]
-  # clones removed by the clonality filter are marked
-  gone <- led[level == "sample" & step == "clonality" & status == "removed", sample]
-  gt[sample %in% gone, sample := paste0(sample, " *")]
-  g <- gt[, .(n = sum(n)), by = .(sample, where, class)]
-  g[, frac := n / sum(n), by = .(sample, where)]
-  g[, class := factor(class, levels = c("missing (CNA mask)", "missing (no-call)", "called"))]
-  p2 <- ggplot(g, aes(x = sample, y = frac, fill = class)) +
-    geom_col(width = 1, linewidth = 0.4, colour = "white") +
-    facet_wrap(~where, ncol = 1) +
-    scale_fill_manual(values = c("called" = greys[6],
-                                 setNames(cvd_palette(8)[c(1, 4)], c("missing (CNA mask)", "missing (no-call)"))), name = NULL) +
-    scale_y_continuous(labels = label_percent()) +
-    labs(x = NULL, y = "Genotypes", title = paste0(donor, ": genotypes per clone"),
-         caption = if (length(gone)) "* removed by the clonality filter (not in the phylogenetic input)") +
-    theme_cowplot(font_size = 10) +
-    theme(axis.text.x = element_text(angle = 45, hjust = 1), strip.background = element_blank(),
-          strip.text = element_text(face = "bold", hjust = 0))
-}
-
 pdf(args[2], width = 12, height = 7)
 print(p1)
-if (!is.null(p2)) print(p2)
 invisible(dev.off())

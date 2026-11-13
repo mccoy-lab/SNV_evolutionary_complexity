@@ -142,6 +142,7 @@ rule all:
     input:
         # expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz", donor=DONORS)
         expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz", donor="st2"),
+        expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.snv_filter_plots.pdf", donor="st2"),
         expand(f"{OUT}/{{donor}}/ledger/{{donor}}.filter_alluvial.pdf", donor="st2"),
         expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz", donor="st2")
 
@@ -1099,6 +1100,26 @@ rule snv_filter:
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
         rm -f {params.tmp}
         cat {output.summary} >> {log}
+        """
+
+rule snv_filter_plot:
+# One panel per filter: distribution of the statistic it thresholds, stacked by site fate, with the threshold
+    input:
+        stats = rules.snv_filter.output.stats
+    output:
+        pdf = f"{OUT}/{{donor}}/snv_filter/{{donor}}.snv_filter_plots.pdf"
+    params:
+        script = f"{workflow.basedir}/scripts/plot_snv_filter.R",
+        settings = json.dumps(config["snv_filter"])
+    resources:
+        mem_mb = 8000
+    log:
+        "logs/snv_filter/{donor}.plot.log"
+    conda:
+        "envs/plot.yaml"
+    shell:
+        """
+        Rscript {params.script} {input.stats} '{params.settings}' {output.pdf} &> {log}
         """
 
 ## -- Clonality -- ##

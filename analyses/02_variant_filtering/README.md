@@ -89,13 +89,14 @@ Each donor's results are in `results/<donor>/`:
 | `snv_filter/<donor>.grch38.snv_filter.vcf.gz` | **Final call set:** biallelic SNVs, soft-masked in `FILTER` |
 | `snv_filter/<donor>.snv_filter_sites.tsv.gz` | The per-site statistics behind each filter |
 | `snv_filter/<donor>.snv_filter_summary.tsv` | Sites flagged by each filter |
+| `snv_filter/<donor>.snv_filter_plots.pdf` | One panel per filter: histogram of the statistic it thresholds, stacked by site fates |
 | `phylo/<donor>.grch38.snv_pass.vcf.gz` | **Input to CellPhy and SCM:** one record per PASS SNV site, multiallelic where several ALTs pass, clonal clones only |
 | `clonality/<donor>.clonality.tsv` | Per clone: sites used, mixture components (weight, VAF), the major component, and whether the clone is clonal |
 | `clonality/<donor>.clonal_samples.txt` | The clones kept for the phylogenetic input |
 | `clonality/<donor>.clonality.pdf` | Each clone's VAF histogram with its fitted components |
 | `ledger/<donor>.filter_ledger.tsv` | Alleles, samples and genotypes removed or retained at each step |
 | `ledger/<donor>.sample_fates.tsv` | One row per sample: its fate at sample removal, its clonality outcome (`clonal`, `non_clonal`, `too_few_sites`), and its genotypes at the CNA mask and at PASS sites |
-| `ledger/<donor>.filter_alluvial.pdf` | Alluvial plot of the ledger (page 1: alleles, ending at the clonality filter; page 2: genotypes per clone, with clones removed as non-clonal marked `*`) |
+| `ledger/<donor>.filter_alluvial.pdf` | Alluvial plot of SNV alleles through the filtering steps |
 | `site_filter/`, `coverage_filter/`, `cna_mask/`, `pgermlinepoly/` | The VCF after each intermediate step |
 | `coverage/<donor>.library_coverage.tsv` | Per-clone median depth and pass/fail |
 | `ascat/<clone>/`, `cnv/` | ASCAT fits, segments, and per-arm CNA calls and mask |
@@ -152,6 +153,7 @@ Each rule uses its own env from `workflow/envs/`, built automatically with `--us
 | `ledger_alleles.sh` | Counts the alleles each step removes or retains, for the ledger |
 | `filter_ledger.py` | Collects the per-step tables into the ledger and sample fates |
 | `plot_filter_alluvial.R` | Draws the filter ledger as an alluvial plot |
+| `plot_snv_filter.R` | Plots the effect of each SNV filter from the per-site statistics |
 | `clonality.R` | Sequoia's binomial mixture model per clone, to remove non-clonal clones |
 | `phylo_input.py` | Rebuilds each PASS SNV site from its original multiallelic record, for CellPhy and SCM |
 
@@ -225,6 +227,7 @@ flowchart TB
     filter_ledger --> filter_ledger_plot
 
     snv_filter --> clonality_counts
+    snv_filter --> snv_filter_plot
     clonality_counts --> clonality
     clonality --> phylo_input
     snv_filter --> phylo_input
