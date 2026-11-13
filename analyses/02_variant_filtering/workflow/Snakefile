@@ -144,7 +144,8 @@ rule all:
         expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz", donor="st2"),
         expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.snv_filter_plots.pdf", donor="st2"),
         expand(f"{OUT}/{{donor}}/ledger/{{donor}}.filter_alluvial.pdf", donor="st2"),
-        expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz", donor="st2")
+        expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz", donor="st2"),
+        expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.synthetic_germline.vcf.gz", donor="st2")
 
 ## -- setup -- ##
 
@@ -1232,6 +1233,30 @@ rule phylo_input:
             {wildcards.donor} $step $((n_pass - n_kept)) >> {output.ledger}
         printf '%s\\t%s\\tclonality\\tallele\\tretained\\t.\\tsnp\\t.\\t%s\\n' \\
             {wildcards.donor} $step $((n_kept)) >> {output.ledger}
+        """
+
+rule synthetic_germline:
+# The phylogeny VCF plus a synthetic germline sample
+    input:
+        vcf = rules.phylo_input.output.vcf,
+        tbi = rules.phylo_input.output.tbi
+    output:
+        vcf = f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.synthetic_germline.vcf.gz",
+        tbi = f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.synthetic_germline.vcf.gz.tbi"
+    params:
+        script = f"{workflow.basedir}/scripts/synthetic_germline.py",
+        sample = "synthetic_germline",
+        gq = config["synthetic_germline"]["gq"]
+    log:
+        "logs/phylo_input/{donor}.synthetic_germline.log"
+    conda:
+        "envs/pgermlinepoly.yaml"
+    shell:
+        """
+        bcftools view {input.vcf} 2> {log} \\
+            | python {params.script} --sample {params.sample} --gq {params.gq} 2>> {log} \\
+            | bcftools +fill-tags -Oz -o {output.vcf} -- -t AC,AN 2>> {log}
+        bcftools index --tbi {output.vcf} 2>> {log}
         """
 
 ## -- Filter ledger -- ##

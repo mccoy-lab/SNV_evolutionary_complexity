@@ -43,6 +43,10 @@ Every donor in `config.yaml` runs independently. The pipeline also records what 
     - Each PASS site is rebuilt from its original record in the CNA-masked VCF, which `pgermlinepoly_input` names in `INFO/OLD_MULTI` (split) or `INFO/OLD_ATOM` (atomized).
     - Alleles are REF plus the PASS ALTs, as single bases. ALTs that failed a filter, deletions and `*` are dropped, and PL is subset to the genotypes among the kept alleles and rescaled.
     - Biallelic sites come out with the same PL and GT as `snv_filter`'s PASS records; CNA-masked clones stay `./.`.
+12. **Synthetic germline** (`synthetic_germline`). The phylogenetic input plus a `synthetic_germline` sample, to root the tree:
+    - Every site left is putatively somatic, so the donor's germline is homozygous reference at all of them. The sample is `0/0` at every record, with GQ `config['synthetic_germline']['gq']` (99).
+    - PL is 0 for `0/0` and the GQ for every other genotype, one value per genotype of the record's alleles. DP is the median clone DP at the site, AD puts it all on REF, and AC/AN are recomputed.
+    - Used to root the CellPhy tree. After this, it should be dropped from the VCF and the tree entirely.
 
 #### SNV filters
 
@@ -91,6 +95,7 @@ Each donor's results are in `results/<donor>/`:
 | `snv_filter/<donor>.snv_filter_summary.tsv` | Sites flagged by each filter |
 | `snv_filter/<donor>.snv_filter_plots.pdf` | One panel per filter: histogram of the statistic it thresholds, stacked by site fates |
 | `phylo/<donor>.grch38.snv_pass.vcf.gz` | **Input to CellPhy and SCM:** one record per PASS SNV site, multiallelic where several ALTs pass, clonal clones only |
+| `phylo/<donor>.grch38.snv_pass.synthetic_germline.vcf.gz` | The phylogenetic input plus a `synthetic_germline` sample (`0/0` at every site), to root the CellPhy tree |
 | `clonality/<donor>.clonality.tsv` | Per clone: sites used, mixture components (weight, VAF), the major component, and whether the clone is clonal |
 | `clonality/<donor>.clonal_samples.txt` | The clones kept for the phylogenetic input |
 | `clonality/<donor>.clonality.pdf` | Each clone's VAF histogram with its fitted components |
@@ -156,6 +161,7 @@ Each rule uses its own env from `workflow/envs/`, built automatically with `--us
 | `plot_snv_filter.R` | Plots the effect of each SNV filter from the per-site statistics |
 | `clonality.R` | Sequoia's binomial mixture model per clone, to remove non-clonal clones |
 | `phylo_input.py` | Rebuilds each PASS SNV site from its original multiallelic record, for CellPhy and SCM |
+| `synthetic_germline.py` | Adds a synthetic `0/0` germline sample to the phylogenetic input, to root the tree |
 
 ### Rule graph
 
@@ -232,4 +238,5 @@ flowchart TB
     clonality --> phylo_input
     snv_filter --> phylo_input
     cna_mask_vcf --> phylo_input
+    phylo_input --> synthetic_germline
 ```

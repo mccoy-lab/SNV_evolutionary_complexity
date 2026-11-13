@@ -109,6 +109,10 @@ clonality:
   min_vaf: 0.33                   # major-component VAF a clone must exceed to be clonal
   seed: 1                         # k-means starting values are random; seeded per clone
 
+# Synthetic germline 
+synthetic_germline:
+  gq: 99                          # GQ of the synthetic germline genotype (0/0)
+
 # Dataset paths and libraries
 #   sex:               M or F
 #   age:               optional, years; passed to pGermlinePoly's config
