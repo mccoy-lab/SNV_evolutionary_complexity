@@ -1114,7 +1114,7 @@ rule snv_filter_plot:
         script = f"{workflow.basedir}/scripts/plot_snv_filter.R",
         settings = json.dumps(config["snv_filter"])
     resources:
-        mem_mb = 8000
+        mem_mb = 16000
     log:
         "logs/snv_filter/{donor}.plot.log"
     conda:
