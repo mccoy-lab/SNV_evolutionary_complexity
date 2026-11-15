@@ -1,4 +1,4 @@
-# Filter-manifest rows from bcftools query lines (rules manifest_*).
+# Allele fate rows from bcftools query lines (rules allele_fates_*).
 #
 # Input (tab-separated): CHROM POS REF ALT FILTER OLD_MULTI OLD_ATOM, '.' for an absent value.
 # Each allele is reported as the ALT of its record in the joint input VCF, split but not atomized: from INFO/OLD_MULTI
@@ -7,7 +7,7 @@
 # Variables:
 #   step, order, status, reason  fixed values for every row
 #   ledger=<file>                instead of step, order and reason: the allele's first FILTER flag, and that flag's step
-#                                order in the step's ledger table (its 'allele removed' row)
+#                                order in the step's filter counts table (its 'allele removed' row)
 #   snv=1                        also report the SNV the allele was atomized to (CHROM:POS:REF>ALT)
 #
 # Output (tab-separated): chrom, pos, end, ref, alt, snv, step_order, step, status, reason
@@ -32,7 +32,7 @@ BEGIN {
     st = step; od = order; rs = reason
     if (ledger != "") {
         split($5, flags, ";"); st = rs = flags[1]; od = ord[st]
-        if (od == "") { print "manifest_rows.awk: no ledger step for flag " st > "/dev/stderr"; exit 1 }
+        if (od == "") { print "allele_fates_rows.awk: no step for flag " st > "/dev/stderr"; exit 1 }
     }
     print c, p, p + length(r) - 1, r, a, (snv ? $1 ":" $2 ":" $3 ">" $4 : "."), od, st, status, rs
 }

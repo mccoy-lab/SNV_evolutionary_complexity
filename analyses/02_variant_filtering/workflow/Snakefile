@@ -44,8 +44,9 @@ GATK_BUNDLE = "resources/gatk_bundle"
 ASCAT_REFS = "resources/ascat"
 ASCAT_CHROMS = [str(c) for c in range(1, 23)] + ["X"]
 
-# Filter ledger: per-step tables of what each filtering step removes (see rule filter_ledger)
-LEDGER = f"{OUT}/{{donor}}/ledger/{{donor}}"
+# Filter counts: per-step tables of what each filtering step removes (see rule filter_counts)
+FILTER_STATS = f"{OUT}/{{donor}}/filter_stats"
+LEDGER = f"{FILTER_STATS}/filter_counts/{{donor}}"
 LEDGER_SH = f"{workflow.basedir}/scripts/ledger_alleles.sh"
 
 # Site-wise override (config rescue_sites)
@@ -161,8 +162,8 @@ localrules:
     arm_cna,
     pgermlinepoly_config,
     rescue_sites,
-    filter_ledger,
-    filter_ledger_plot
+    filter_counts,
+    filter_counts_plot
 
 rule all:
     input:
@@ -170,10 +171,10 @@ rule all:
         expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz", donor="st2"),
         expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.snv_filter_plots.pdf", donor="st2"),
         expand(f"{OUT}/{{donor}}/read_filter/{{donor}}.read_filter_plots.pdf", donor="st2"),
-        expand(f"{OUT}/{{donor}}/ledger/{{donor}}.filter_alluvial.pdf", donor="st2"),
+        expand(f"{OUT}/{{donor}}/filter_stats/{{donor}}.filter_counts.pdf", donor="st2"),
         expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz", donor="st2"),
         expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.synthetic_germline.vcf.gz", donor="st2"),
-        expand(f"{OUT}/{{donor}}/manifest/{{donor}}.filter_manifest.tsv.gz", donor="st2")
+        expand(f"{OUT}/{{donor}}/filter_stats/{{donor}}.allele_fates.tsv.gz", donor="st2")
 
 ## -- setup -- ##
 
@@ -1413,31 +1414,31 @@ rule synthetic_germline:
         bcftools index --tbi {output.vcf} 2>> {log}
         """
 
-## -- Filter ledger -- ##
+## -- Filter counts -- ##
 # What each filtering step does to the VCF
 
-rule filter_ledger:
+rule filter_counts:
     input:
         tables = [f"{LEDGER}.{s}.tsv" for s in
                   ("site_filter", "coverage_filter", "cna_mask", "snv_only", "pgermlinepoly", "snv_filter",
                    "read_filter", "clonality")]
     output:
-        ledger = f"{OUT}/{{donor}}/ledger/{{donor}}.filter_ledger.tsv",
-        fates = f"{OUT}/{{donor}}/ledger/{{donor}}.sample_fates.tsv"
+        ledger = f"{FILTER_STATS}/{{donor}}.filter_counts.tsv",
+        fates = f"{FILTER_STATS}/{{donor}}.sample_fates.tsv"
     log:
-        "logs/ledger/{donor}.log"
+        "logs/filter_stats/{donor}.filter_counts.log"
     script:
         "scripts/filter_ledger.py"
 
-rule filter_ledger_plot:
+rule filter_counts_plot:
     input:
-        ledger = rules.filter_ledger.output.ledger
+        ledger = rules.filter_counts.output.ledger
     output:
-        pdf = f"{OUT}/{{donor}}/ledger/{{donor}}.filter_alluvial.pdf"
+        pdf = f"{FILTER_STATS}/{{donor}}.filter_counts.pdf"
     params:
         script = f"{workflow.basedir}/scripts/plot_filter_alluvial.R"
     log:
-        "logs/ledger/{donor}.plot.log"
+        "logs/filter_stats/{donor}.filter_counts_plot.log"
     conda:
         "envs/plot.yaml"
     shell:
@@ -1445,15 +1446,15 @@ rule filter_ledger_plot:
         Rscript {params.script} {input.ledger} {output.pdf} &> {log}
         """
 
-## -- Filter manifest -- ##
+## -- Allele fates -- ##
 # Which step removes each allele
 
-MANIFEST = f"{OUT}/{{donor}}/manifest/{{donor}}"
-MANIFEST_AWK = f"{workflow.basedir}/scripts/manifest_rows.awk"
-MANIFEST_Q = "%CHROM\\t%POS\\t%REF\\t%ALT\\t%FILTER\\t.\\t.\\n"
-MANIFEST_Q_SNV = "%CHROM\\t%POS\\t%REF\\t%ALT\\t%FILTER\\t%INFO/OLD_MULTI\\t%INFO/OLD_ATOM\\n"
+ALLELE_FATES = f"{FILTER_STATS}/allele_fates/{{donor}}"
+ALLELE_FATES_AWK = f"{workflow.basedir}/scripts/allele_fates_rows.awk"
+ALLELE_FATES_Q = "%CHROM\\t%POS\\t%REF\\t%ALT\\t%FILTER\\t.\\t.\\n"
+ALLELE_FATES_Q_SNV = "%CHROM\\t%POS\\t%REF\\t%ALT\\t%FILTER\\t%INFO/OLD_MULTI\\t%INFO/OLD_ATOM\\n"
 
-rule manifest_site_filter:
+rule allele_fates_site_filter:
     input:
         joint = joint_vcf,
         joint_tbi = lambda wc: joint_vcf(wc) + ".tbi",
@@ -1461,16 +1462,16 @@ rule manifest_site_filter:
         tbi = rules.site_filter.output.tbi,
         mask = rules.site_mask_bed.output.bed
     output:
-        tsv = f"{MANIFEST}.site_filter.tsv.gz"
+        tsv = f"{ALLELE_FATES}.site_filter.tsv.gz"
     params:
-        awk = MANIFEST_AWK,
-        q = MANIFEST_Q,
+        awk = ALLELE_FATES_AWK,
+        q = ALLELE_FATES_Q,
         tmp = lambda wc, output: output.tsv.replace(".tsv.gz", ".removed.bcf")
     resources:
         mem_mb = 4000,
         runtime = lambda wc, attempt: 240 * attempt
     log:
-        "logs/manifest/{donor}.site_filter.log"
+        "logs/filter_stats/allele_fates/{donor}.site_filter.log"
     conda:
         "envs/bcftools.yaml"
     shell:
@@ -1486,19 +1487,19 @@ rule manifest_site_filter:
         rm -f {params.tmp}
         """
 
-rule manifest_coverage_filter:
+rule allele_fates_coverage_filter:
     input:
         before = rules.site_filter.output.vcf,
         after = rules.coverage_filter_vcf.output.vcf
     output:
-        tsv = f"{MANIFEST}.coverage_filter.tsv.gz"
+        tsv = f"{ALLELE_FATES}.coverage_filter.tsv.gz"
     params:
-        awk = MANIFEST_AWK
+        awk = ALLELE_FATES_AWK
     resources:
         mem_mb = 4000,
         runtime = lambda wc, attempt: 120 * attempt
     log:
-        "logs/manifest/{donor}.coverage_filter.log"
+        "logs/filter_stats/allele_fates/{donor}.coverage_filter.log"
     conda:
         "envs/bcftools.yaml"
     shell:
@@ -1510,16 +1511,16 @@ rule manifest_coverage_filter:
             | gzip > {output.tsv}
         """
 
-rule manifest_cna_mask:
+rule allele_fates_cna_mask:
     input:
         vcf = rules.cna_mask_vcf.output.vcf
     output:
-        tsv = f"{MANIFEST}.cna_mask.tsv.gz"
+        tsv = f"{ALLELE_FATES}.cna_mask.tsv.gz"
     params:
-        awk = MANIFEST_AWK,
-        q = MANIFEST_Q
+        awk = ALLELE_FATES_AWK,
+        q = ALLELE_FATES_Q
     log:
-        "logs/manifest/{donor}.cna_mask.log"
+        "logs/filter_stats/allele_fates/{donor}.cna_mask.log"
     conda:
         "envs/bcftools.yaml"
     shell:
@@ -1528,16 +1529,16 @@ rule manifest_cna_mask:
             | awk -v step=cna_mask -v order=5 -v status=removed -v reason=cna_mask -f {params.awk} | gzip > {output.tsv}
         """
 
-rule manifest_snv_only:
+rule allele_fates_snv_only:
     input:
         vcf = rules.cna_mask_vcf.output.vcf
     output:
-        tsv = f"{MANIFEST}.snv_only.tsv.gz"
+        tsv = f"{ALLELE_FATES}.snv_only.tsv.gz"
     params:
-        awk = MANIFEST_AWK,
-        q = MANIFEST_Q
+        awk = ALLELE_FATES_AWK,
+        q = ALLELE_FATES_Q
     log:
-        "logs/manifest/{donor}.snv_only.log"
+        "logs/filter_stats/allele_fates/{donor}.snv_only.log"
     conda:
         "envs/bcftools.yaml"
     shell:
@@ -1547,17 +1548,17 @@ rule manifest_snv_only:
             | awk -v step=snv_only -v order=6 -v status=removed -v reason=non_snv -f {params.awk} | gzip > {output.tsv}
         """
 
-rule manifest_snv_filter:
+rule allele_fates_snv_filter:
     input:
         vcf = rules.snv_filter.output.vcf,
         ledger = rules.snv_filter.output.ledger
     output:
-        tsv = f"{MANIFEST}.snv_filter.tsv.gz"
+        tsv = f"{ALLELE_FATES}.snv_filter.tsv.gz"
     params:
-        awk = MANIFEST_AWK,
-        q = MANIFEST_Q_SNV
+        awk = ALLELE_FATES_AWK,
+        q = ALLELE_FATES_Q_SNV
     log:
-        "logs/manifest/{donor}.snv_filter.log"
+        "logs/filter_stats/allele_fates/{donor}.snv_filter.log"
     conda:
         "envs/bcftools.yaml"
     shell:
@@ -1566,17 +1567,17 @@ rule manifest_snv_filter:
             | awk -v ledger={input.ledger} -v snv=1 -v status=removed -f {params.awk} | gzip > {output.tsv}
         """
 
-rule manifest_read_filter:
+rule allele_fates_read_filter:
     input:
         vcf = rules.read_filter.output.vcf,
         ledger = rules.read_filter.output.ledger
     output:
-        tsv = f"{MANIFEST}.read_filter.tsv.gz"
+        tsv = f"{ALLELE_FATES}.read_filter.tsv.gz"
     params:
-        awk = MANIFEST_AWK,
-        q = MANIFEST_Q_SNV
+        awk = ALLELE_FATES_AWK,
+        q = ALLELE_FATES_Q_SNV
     log:
-        "logs/manifest/{donor}.read_filter.log"
+        "logs/filter_stats/allele_fates/{donor}.read_filter.log"
     conda:
         "envs/bcftools.yaml"
     shell:
@@ -1585,20 +1586,20 @@ rule manifest_read_filter:
             | awk -v ledger={input.ledger} -v snv=1 -v status=removed -f {params.awk} | gzip > {output.tsv}
         """
 
-rule manifest_clonality:
+rule allele_fates_clonality:
     input:
         rf = rules.read_filter.output.vcf,
         phylo = rules.phylo_input.output.vcf,
         ledger = rules.phylo_input.output.ledger,
         report = rules.phylo_input.output.report
     output:
-        tsv = f"{MANIFEST}.clonality.tsv.gz"
+        tsv = f"{ALLELE_FATES}.clonality.tsv.gz"
     params:
-        awk = MANIFEST_AWK,
-        q = MANIFEST_Q_SNV,
+        awk = ALLELE_FATES_AWK,
+        q = ALLELE_FATES_Q_SNV,
         out = lambda wc, output: output.tsv.replace(".tsv.gz", ".phylo.tsv")
     log:
-        "logs/manifest/{donor}.clonality.log"
+        "logs/filter_stats/allele_fates/{donor}.clonality.log"
     conda:
         "envs/bcftools.yaml"
     shell:
@@ -1624,20 +1625,20 @@ rule manifest_clonality:
         rm -f {params.out}
         """
 
-rule filter_manifest:
-# All the per-step tables in one, sorted by position and indexed: tabix <manifest> chr1:12345-12345 lists every input
+rule allele_fates:
+# All the per-step tables in one, sorted by position and indexed: tabix <table> chr1:12345-12345 lists every input
 # allele whose record covers that base, with the step that removed it (or 'retained' / 'rescued').
     input:
-        tables = [f"{MANIFEST}.{s}.tsv.gz" for s in
+        tables = [f"{ALLELE_FATES}.{s}.tsv.gz" for s in
                   ("site_filter", "coverage_filter", "cna_mask", "snv_only", "snv_filter", "read_filter", "clonality")]
     output:
-        tsv = f"{OUT}/{{donor}}/manifest/{{donor}}.filter_manifest.tsv.gz",
-        tbi = f"{OUT}/{{donor}}/manifest/{{donor}}.filter_manifest.tsv.gz.tbi"
+        tsv = f"{FILTER_STATS}/{{donor}}.allele_fates.tsv.gz",
+        tbi = f"{FILTER_STATS}/{{donor}}.allele_fates.tsv.gz.tbi"
     resources:
         mem_mb = 8000,
         runtime = lambda wc, attempt: 120 * attempt
     log:
-        "logs/manifest/{donor}.log"
+        "logs/filter_stats/{donor}.allele_fates.log"
     conda:
         "envs/bcftools.yaml"
     shell:

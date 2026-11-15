@@ -6,7 +6,7 @@ This directory contains a Snakemake pipeline that filters the joint-genotyped VC
 - mask genotypes inside arm-level copy-number alterations called by [ASCAT](https://github.com/VanLoo-lab/ascat)
 - score common germline polymorphisms with [`pGermlinePoly`](https://github.com/aabiddanda/pGermlinePoly)
 
-Every donor in `config.yaml` runs independently. The pipeline also records what each step removes, in a filter ledger and an alluvial plot.
+Every donor in `config.yaml` runs independently. The pipeline also records what each step removes, in `filter_stats/`: counts per step (filter counts, with an alluvial plot) and the step that removed each allele (allele fates).
 
 ### Pipeline stages
 
@@ -34,11 +34,11 @@ Every donor in `config.yaml` runs independently. The pipeline also records what 
    - **Scatter:** one job per chromosome reads the BAMs of each PASS allele's carrier clones (carriers as in `snv_filter`) and pools their mutant reads. Unmapped, secondary, supplementary, duplicate and QC-fail reads are skipped, and so are reads with MAPQ $<$ `min_read_mapq` (30) or base quality $<$ `min_base_qual` (25) at the site. Each fragment counts once (the first mate that passes).
    - **Gather:** one job per donor sets the flags and writes a VCF of the `snv_filter` PASS alleles only, soft-masked in `FILTER`, which `clonality` and `phylo_input` read.
    - At a multiallelic site each ALT is tested on its own reads, so a failing ALT is dropped and the other ALT can still pass.
-10. **Filter ledger** (`filter_ledger`, `filter_ledger_plot`).
-   - Each step writes a table of the alleles, samples, and genotypes it removes. These are collected into one ledger per donor.
+10. **Filter counts** (`filter_counts`, `filter_counts_plot`).
+   - Each step writes a table of the alleles, samples, and genotypes it removes. These are collected into one table per donor, `filter_stats/<donor>.filter_counts.tsv`.
    - *Note:* Each SNV allele is attributed to the first step it fails.
    - The last step is the clonality filter: the clones it removes, and the PASS SNV alleles left with no alt genotype among the clonal clones (`no_clonal_carrier`), which are not in the phylogenetic input.
-   - **Filter manifest** (`manifest_*`, `filter_manifest`). The same attribution allele by allele: which step removed each allele of the input VCF. See [Filter manifest](#filter-manifest).
+   - **Allele fates** (`allele_fates_*`, `allele_fates`). The same attribution allele by allele: which step removed each allele of the input VCF. See [Allele fates](#allele-fates).
 11. **Clonality** (`clonality_counts`, `clonality`). Sequoia's binomial mixture model (`--mixmodel`)
     - Per clone, the VAFs at PASS autosomal SNVs where it has at least `min_alt` (4) alt reads are fit with a binomial mixture, truncated below `min_alt`. $k \in 1,2,3$ tried, $k$ selected with BIC.
     - A clone is isogenic when its major component (the one with the largest weight) has a VAF above `min_vaf` (0.40). Clones with `min_sites` (5) or fewer sites are not fit and, as in shortTL, are not kept.
@@ -99,27 +99,27 @@ The flags that are off are still measured, and `read_filter_plots.pdf` shows the
 
 To keep SNVs known to be somatic, set `rescue_sites` in `config.yaml` to a TSV with a header row and the columns `donor`, `chrom`, `pos`, `ref`, `alt`. Each row is one SNV allele: 1-based position, single-base REF and ALT, and contig names as in the VCF (`chr1`). Extra columns, such as a note, are ignored, as are rows for donors not in the config.
 
-The override acts at the end, in `phylo_input`; the filtering steps, their outputs, the clonality fit and the ledger are unchanged.
+The override acts at the end, in `phylo_input`; the filtering steps, their outputs, the clonality fit and the filter counts are unchanged.
 
 `rescue/<donor>.rescue_report.tsv` lists each allele's `source` (`filters`, `input_vcf`, `not_in_input_vcf`, or `skipped` where PASS SNVs from two original records meet) and whether it is in the phylogenetic input (`kept`, `no_clonal_carrier`). Each donor's alleles are passed to the pipeline as a parameter.
 
-#### Filter manifest
+#### Allele fates
 
-`manifest/<donor>.filter_manifest.tsv.gz` has one row per allele of the joint input VCF, at the first step that removed it, or with status `retained` if it is in the phylogenetic input. It is sorted and tabix-indexed, so you can look up a position:
+`filter_stats/<donor>.allele_fates.tsv.gz` has one row per allele of the joint input VCF, at the first step that removed it, or with status `retained` if it is in the phylogenetic input. It is sorted and tabix-indexed, so you can look up a position:
 
 ```bash
-tabix -h results/<donor>/manifest/<donor>.filter_manifest.tsv.gz chr1:12345-12345
+tabix -h results/<donor>/filter_stats/<donor>.allele_fates.tsv.gz chr1:12345-12345
 ```
 
 | Column | Contents |
 |---|---|
 | `chrom`, `pos`, `end`, `ref`, `alt` | The allele as in the input VCF, split into one row per ALT but not trimmed or atomized; `end` = `pos` + length(`ref`) − 1, so a lookup finds every record covering the base |
 | `snv` | From `snv_filter` on: the SNV the allele was atomized to (`chrom:pos:ref>alt`); otherwise `.` |
-| `step_order`, `step` | The step, numbered as in the filter ledger |
+| `step_order`, `step` | The step, numbered as in the filter counts |
 | `status` | `removed`, `retained` (in the phylogenetic input), or `rescued` (added by the [site-wise override](#site-wise-override); the allele is also listed at the step that removed it) |
 | `reason` | The filter: `vqsr`, `vqsr_or_site_mask`, `allele_trim`, `cna_mask`, `non_snv`, a `snv_filter` or read-level flag, `no_clonal_carrier`, `rescue_sites` |
 
-Each step's table is also kept (`manifest/<donor>.<step>.tsv.gz`).
+Each step's table is also kept (`filter_stats/allele_fates/<donor>.<step>.tsv.gz`).
 
 ### Inputs
 
@@ -153,10 +153,10 @@ Each donor's results are in `results/<donor>/`:
 | `clonality/<donor>.clonality.tsv` | Per clone: sites used, mixture components (weight, VAF), the major component, and whether the clone is clonal |
 | `clonality/<donor>.clonal_samples.txt` | The clones kept for the phylogenetic input |
 | `clonality/<donor>.clonality.pdf` | Each clone's VAF histogram with its fitted components |
-| `ledger/<donor>.filter_ledger.tsv` | Alleles, samples and genotypes removed or retained at each step |
-| `ledger/<donor>.sample_fates.tsv` | One row per sample: its fate at sample removal, its clonality outcome (`clonal`, `non_clonal`, `too_few_sites`), and its genotypes at the CNA mask and at PASS sites |
-| `ledger/<donor>.filter_alluvial.pdf` | Alluvial plot of SNV alleles through the filtering steps |
-| `manifest/<donor>.filter_manifest.tsv.gz` | Every input allele and the step that removed it, sorted and tabix-indexed (with `manifest/<donor>.<step>.tsv.gz` per step) |
+| `filter_stats/<donor>.filter_counts.tsv` | Alleles, samples and genotypes removed or retained at each step (per-step tables in `filter_stats/filter_counts/`) |
+| `filter_stats/<donor>.sample_fates.tsv` | One row per sample: its fate at sample removal, its clonality outcome (`clonal`, `non_clonal`, `too_few_sites`), and its genotypes at the CNA mask and at PASS sites |
+| `filter_stats/<donor>.filter_counts.pdf` | Alluvial plot of SNV alleles through the filtering steps |
+| `filter_stats/<donor>.allele_fates.tsv.gz` | Every input allele and the step that removed it, sorted and tabix-indexed (per-step tables in `filter_stats/allele_fates/`) |
 | `site_filter/`, `coverage_filter/`, `cna_mask/`, `pgermlinepoly/` | The VCF after each intermediate step |
 | `coverage/<donor>.library_coverage.tsv` | Per-clone median depth and pass/fail |
 | `ascat/<clone>/`, `cnv/` | ASCAT fits, segments, and per-arm CNA calls and mask |
@@ -194,7 +194,7 @@ Each rule uses its own env from `workflow/envs/`, built automatically with `--us
 
 | Env | Used by |
 |---|---|
-| `bcftools.yaml` | VCF filtering, masking and ledger steps |
+| `bcftools.yaml` | VCF filtering, masking, filter counts and allele fates |
 | `gatk.yaml` | VQSR |
 | `coverage.yaml` | `mosdepth` library coverage |
 | `ascat.yaml` | `alleleCounter` + `ASCAT` |
@@ -211,9 +211,10 @@ Each rule uses its own env from `workflow/envs/`, built automatically with `--us
 | `arm_cna.py` | Calls arm-level and whole-chromosome CNAs and writes the mask BED |
 | `zero_missing_ad.awk` / `restore_missing_ad.awk` | Zero missing AD for `pGermlinePoly`, then set it back to missing |
 | `snv_filter.py` | The site-wise SNV filter: `stats` (per chromosome) and `apply` (per donor) |
-| `ledger_alleles.sh` | Counts the alleles each step removes or retains, for the ledger |
-| `filter_ledger.py` | Collects the per-step tables into the ledger and sample fates |
-| `plot_filter_alluvial.R` | Draws the filter ledger as an alluvial plot |
+| `ledger_alleles.sh` | Counts the alleles each step removes or retains, for the filter counts |
+| `filter_ledger.py` | Collects the per-step tables into the filter counts and sample fates |
+| `allele_fates_rows.awk` | Formats the Allele fate rows of each step |
+| `plot_filter_alluvial.R` | Draws the filter counts as an alluvial plot |
 | `plot_snv_filter.R` | Plots the effect of each SNV filter from the per-site statistics |
 | `read_filter.py` | The read-level filter: `metrics` (per chromosome, from the BAMs) and `apply` (per donor) |
 | `plot_read_filter.R` | Plots the effect of each read-level flag from the per-allele read metrics |
@@ -223,7 +224,7 @@ Each rule uses its own env from `workflow/envs/`, built automatically with `--us
 
 ### Rule graph
 
-Hexagons are `checkpoints`; rules drawn with double side bars run once either per clone or per chromosome, after the checkpoint above them has listed the clones or chromosomes. Dotted edges feed the filter ledger.
+Hexagons are `checkpoints`; rules drawn with double side bars run once either per clone or per chromosome, after the checkpoint above them has listed the clones or chromosomes. Dotted edges feed the filter counts and allele fates.
 
 ```mermaid
 flowchart TB
@@ -281,22 +282,22 @@ flowchart TB
     pgermlinepoly --> snv_filter
     download_1kgp_pon --> snv_filter
 
-    site_filter -.-> filter_ledger
-    coverage_filter_vcf -.-> filter_ledger
-    cna_mask_vcf -.-> filter_ledger
-    pgermlinepoly_input -.-> filter_ledger
-    pgermlinepoly -.-> filter_ledger
-    snv_filter -.-> filter_ledger
-    read_filter -.-> filter_ledger
-    phylo_input -.-> filter_ledger
-    filter_ledger --> filter_ledger_plot
-    manifest_steps[[manifest_*]] --> filter_manifest
-    site_filter -.-> manifest_steps
-    coverage_filter_vcf -.-> manifest_steps
-    cna_mask_vcf -.-> manifest_steps
-    snv_filter -.-> manifest_steps
-    read_filter -.-> manifest_steps
-    phylo_input -.-> manifest_steps
+    site_filter -.-> filter_counts
+    coverage_filter_vcf -.-> filter_counts
+    cna_mask_vcf -.-> filter_counts
+    pgermlinepoly_input -.-> filter_counts
+    pgermlinepoly -.-> filter_counts
+    snv_filter -.-> filter_counts
+    read_filter -.-> filter_counts
+    phylo_input -.-> filter_counts
+    filter_counts --> filter_counts_plot
+    fate_steps[[allele_fates_*]] --> allele_fates
+    site_filter -.-> fate_steps
+    coverage_filter_vcf -.-> fate_steps
+    cna_mask_vcf -.-> fate_steps
+    snv_filter -.-> fate_steps
+    read_filter -.-> fate_steps
+    phylo_input -.-> fate_steps
 
     snv_filter --> read_metrics[[read_metrics]]
     coverage_collect --> read_metrics
