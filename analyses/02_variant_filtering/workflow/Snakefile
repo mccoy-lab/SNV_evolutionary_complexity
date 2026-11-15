@@ -1215,6 +1215,8 @@ rule read_filter_plot:
         "logs/read_filter/{donor}.plot.log"
     conda:
         "envs/plot.yaml"
+    resources:
+        mem_mb = 8000
     shell:
         """
         Rscript {params.script} {input.stats} '{params.settings}' {output.pdf} &> {log}
