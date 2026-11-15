@@ -10,11 +10,13 @@ USAGE:
 """
 
 #--- IMPORTS ---#
+import csv
 import gzip
 import hashlib
 import json
 import os
 import pathlib
+import sys
 import yaml
 
 #--- CONFIGURATION ---#
@@ -45,6 +47,29 @@ ASCAT_CHROMS = [str(c) for c in range(1, 23)] + ["X"]
 # Filter ledger: per-step tables of what each filtering step removes (see rule filter_ledger)
 LEDGER = f"{OUT}/{{donor}}/ledger/{{donor}}"
 LEDGER_SH = f"{workflow.basedir}/scripts/ledger_alleles.sh"
+
+# Site-wise override (config rescue_sites)
+RESCUE = {d: set() for d in DONORS}
+if config.get("rescue_sites"):
+    with open(config["rescue_sites"]) as fh:
+        rows = csv.DictReader((line for line in fh if line.strip() and not line.startswith("#")), delimiter="\t")
+        if missing := {"donor", "chrom", "pos", "ref", "alt"} - set(rows.fieldnames or []):
+            raise ValueError(f"rescue_sites: {config['rescue_sites']} has no column {', '.join(sorted(missing))}")
+        skipped = set()
+        for r in rows:
+            where = f"rescue_sites row {rows.line_num}"
+            ref, alt = r["ref"].strip().upper(), r["alt"].strip().upper()
+            if ref not in "ACGT" or alt not in "ACGT" or len(ref) != 1 or len(alt) != 1 or ref == alt:
+                raise ValueError(f"{where}: REF and ALT must be two different single bases (A, C, G, T)")
+            if not r["pos"].strip().isdigit() or int(r["pos"]) < 1:
+                raise ValueError(f"{where}: pos must be a positive integer")
+            if r["donor"] not in RESCUE:
+                skipped.add(r["donor"])
+                continue
+            RESCUE[r["donor"]].add((r["chrom"].strip(), int(r["pos"]), ref, alt))
+    if skipped:
+        print(f"rescue_sites: skipped rows of donors not in this config: {', '.join(sorted(skipped))}", file=sys.stderr)
+RESCUE = {d: sorted(v) for d, v in RESCUE.items()}
 
 # pGermlinePoly settings
 PGP = config["pgermlinepoly"]
@@ -135,6 +160,7 @@ localrules:
     chrom_arms,
     arm_cna,
     pgermlinepoly_config,
+    rescue_sites,
     filter_ledger,
     filter_ledger_plot
 
@@ -146,7 +172,8 @@ rule all:
         expand(f"{OUT}/{{donor}}/read_filter/{{donor}}.read_filter_plots.pdf", donor="st2"),
         expand(f"{OUT}/{{donor}}/ledger/{{donor}}.filter_alluvial.pdf", donor="st2"),
         expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz", donor="st2"),
-        expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.synthetic_germline.vcf.gz", donor="st2")
+        expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.synthetic_germline.vcf.gz", donor="st2"),
+        expand(f"{OUT}/{{donor}}/manifest/{{donor}}.filter_manifest.tsv.gz", donor="st2")
 
 ## -- setup -- ##
 
@@ -1284,12 +1311,25 @@ rule clonality:
 # with PL subset from the SNV's original multiallelic record in the CNA-masked VCF, so clones heterozygous for two
 # ALTs (1/2) keep their likelihoods. ALTs that failed a filter, deletions, and '*' are dropped.
 
+rule rescue_sites:
+    output:
+        tsv = f"{OUT}/{{donor}}/rescue/{{donor}}.rescue_sites.tsv"
+    params:
+        sites = lambda wc: RESCUE[wc.donor]
+    run:
+        with open(output.tsv, "w") as fh:
+            fh.write("chrom\tpos\tref\talt\n")
+            fh.writelines(f"{c}\t{p}\t{r}\t{a}\n" for c, p, r, a in params.sites)
+
 rule phylo_input:
     input:
         pass_vcf = rules.read_filter.output.vcf,
         pass_tbi = rules.read_filter.output.tbi,
         orig = rules.cna_mask_vcf.output.vcf,
         orig_tbi = rules.cna_mask_vcf.output.tbi,
+        joint = joint_vcf,
+        joint_tbi = lambda wc: joint_vcf(wc) + ".tbi",
+        rescue = rules.rescue_sites.output.tsv,
         clonal = rules.clonality.output.clonal,
         clonality = rules.clonality.output.table,
         sf_ledger = rules.snv_filter.output.ledger,
@@ -1297,7 +1337,8 @@ rule phylo_input:
     output:
         vcf = f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz",
         tbi = f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz.tbi",
-        ledger = f"{LEDGER}.clonality.tsv"
+        ledger = f"{LEDGER}.clonality.tsv",
+        report = f"{OUT}/{{donor}}/rescue/{{donor}}.rescue_report.tsv"
     params:
         script = f"{workflow.basedir}/scripts/phylo_input.py"
     resources:
@@ -1309,7 +1350,8 @@ rule phylo_input:
         "envs/pgermlinepoly.yaml"
     shell:
         """
-        python {params.script} --pass-vcf {input.pass_vcf} --orig-vcf {input.orig} 2> {log} \\
+        python {params.script} --pass-vcf {input.pass_vcf} --orig-vcf {input.orig} \\
+            --joint-vcf {input.joint} --rescue {input.rescue} --rescue-out {output.report}.tmp 2> {log} \\
             | bcftools sort -Ou 2>> {log} \\
             | bcftools view -S {input.clonal} -Ou 2>> {log} \\
             | bcftools +fill-tags -Ou -- -t AC,AN 2>> {log} \\
@@ -1318,9 +1360,21 @@ rule phylo_input:
         echo "$(wc -l < {input.clonal}) clonal clones kept" >> {log}
         echo "$(bcftools index -n {output.vcf}) PASS SNV sites with an alt genotype among them" >> {log}
 
+        # override report: each listed allele's source, and whether it is in the output (an alt genotype among the
+        # clonal clones)
+        bcftools norm -m -any -Ou {output.vcf} 2>> {log} \\
+            | bcftools query -f '%CHROM\\t%POS\\t%REF\\t%ALT\\n' > {output.report}.out
+        awk -F '\\t' -v OFS='\\t' '
+            FILENAME == ARGV[1] {{ out[$1 FS $2 FS $3 FS $4] = 1; next }}
+            FNR == 1 {{ print $0, "phylo"; next }}
+            {{ k = $1 FS $2 FS $3 FS $4; print $0, ($5 ~ /^(filters|input_vcf)$/ ? (k in out ? "kept" : "no_clonal_carrier") : ".") }}
+        ' {output.report}.out {output.report}.tmp > {output.report}
+        rm -f {output.report}.tmp {output.report}.out
+
         # ledger, the step after the read filter's last (snv_filter's pass_sites if every read flag is off):
         #   sample: each clone kept (clonal) or removed (non_clonal, too_few_sites) by the clonality filter
-        #   allele: read_filter PASS SNV alleles (AC > 0) with no alt genotype among the clonal clones
+        #   allele: read_filter PASS SNV alleles (AC > 0) with no alt genotype among the clonal clones; alleles added
+        #   by the override (INFO/RESCUED=1) are not counted
         step=$(awk -F '\\t' '$2 + 0 > m {{ m = $2 + 0 }} END {{ print m + 1 }}' {input.sf_ledger} {input.rf_ledger})
         awk -F '\\t' -v OFS='\\t' -v d={wildcards.donor} -v s=$step '
             NR == 1 {{ for (i = 1; i <= NF; i++) c[$i] = i; next }}
@@ -1328,7 +1382,7 @@ rule phylo_input:
                 print d, s, "clonality", "sample", ($c["clonal"] == "TRUE" ? "retained" : "removed"), $c["status"], ".", $c["sample"], 1
             }}' {input.clonality} > {output.ledger}
         n_pass=$(bcftools view -f PASS -i 'INFO/AC>0' -H {input.pass_vcf} | wc -l)
-        n_kept=$(bcftools norm -m -any -Ou {output.vcf} 2>> {log} | bcftools view -H | wc -l)
+        n_kept=$(bcftools norm -m -any -Ou {output.vcf} 2>> {log} | bcftools view -H -e 'INFO/RESCUED=1' | wc -l)
         printf '%s\\t%s\\tclonality\\tallele\\tremoved\\tno_clonal_carrier\\tsnp\\t.\\t%s\\n' \\
             {wildcards.donor} $step $((n_pass - n_kept)) >> {output.ledger}
         printf '%s\\t%s\\tclonality\\tallele\\tretained\\t.\\tsnp\\t.\\t%s\\n' \\
@@ -1389,4 +1443,211 @@ rule filter_ledger_plot:
     shell:
         """
         Rscript {params.script} {input.ledger} {output.pdf} &> {log}
+        """
+
+## -- Filter manifest -- ##
+# Which step removes each allele
+
+MANIFEST = f"{OUT}/{{donor}}/manifest/{{donor}}"
+MANIFEST_AWK = f"{workflow.basedir}/scripts/manifest_rows.awk"
+MANIFEST_Q = "%CHROM\\t%POS\\t%REF\\t%ALT\\t%FILTER\\t.\\t.\\n"
+MANIFEST_Q_SNV = "%CHROM\\t%POS\\t%REF\\t%ALT\\t%FILTER\\t%INFO/OLD_MULTI\\t%INFO/OLD_ATOM\\n"
+
+rule manifest_site_filter:
+    input:
+        joint = joint_vcf,
+        joint_tbi = lambda wc: joint_vcf(wc) + ".tbi",
+        vcf = rules.site_filter.output.vcf,
+        tbi = rules.site_filter.output.tbi,
+        mask = rules.site_mask_bed.output.bed
+    output:
+        tsv = f"{MANIFEST}.site_filter.tsv.gz"
+    params:
+        awk = MANIFEST_AWK,
+        q = MANIFEST_Q,
+        tmp = lambda wc, output: output.tsv.replace(".tsv.gz", ".removed.bcf")
+    resources:
+        mem_mb = 4000,
+        runtime = lambda wc, attempt: 240 * attempt
+    log:
+        "logs/manifest/{donor}.site_filter.log"
+    conda:
+        "envs/bcftools.yaml"
+    shell:
+        """
+        bcftools isec -C -c none -w1 -Ou {input.joint} {input.vcf} 2> {log} \\
+            | bcftools norm -m -any -Ob -o {params.tmp} 2>> {log}
+        {{
+            bcftools view -T ^{input.mask} -Ou {params.tmp} | bcftools query -f '{params.q}' \\
+                | awk -v step=vqsr -v order=1 -v status=removed -v reason=vqsr -f {params.awk}
+            bcftools view -T {input.mask} -Ou {params.tmp} | bcftools query -f '{params.q}' \\
+                | awk -v step=vqsr_or_site_mask -v order=1 -v status=removed -v reason=vqsr_or_site_mask -f {params.awk}
+        }} 2>> {log} | gzip > {output.tsv}
+        rm -f {params.tmp}
+        """
+
+rule manifest_coverage_filter:
+    input:
+        before = rules.site_filter.output.vcf,
+        after = rules.coverage_filter_vcf.output.vcf
+    output:
+        tsv = f"{MANIFEST}.coverage_filter.tsv.gz"
+    params:
+        awk = MANIFEST_AWK
+    resources:
+        mem_mb = 4000,
+        runtime = lambda wc, attempt: 120 * attempt
+    log:
+        "logs/manifest/{donor}.coverage_filter.log"
+    conda:
+        "envs/bcftools.yaml"
+    shell:
+        """
+        keys() {{ bcftools norm -m -any -Ou "$1" 2>> {log} | bcftools query -f '%CHROM\\t%POS\\t%REF\\t%ALT\\n' | LC_ALL=C sort -u; }}
+        LC_ALL=C comm -23 <(keys {input.before}) <(keys {input.after}) \\
+            | awk -F '\\t' -v OFS='\\t' '{{ print $0, ".", ".", "." }}' \\
+            | awk -v step=allele_trim -v order=4 -v status=removed -v reason=allele_trim -f {params.awk} \\
+            | gzip > {output.tsv}
+        """
+
+rule manifest_cna_mask:
+    input:
+        vcf = rules.cna_mask_vcf.output.vcf
+    output:
+        tsv = f"{MANIFEST}.cna_mask.tsv.gz"
+    params:
+        awk = MANIFEST_AWK,
+        q = MANIFEST_Q
+    log:
+        "logs/manifest/{donor}.cna_mask.log"
+    conda:
+        "envs/bcftools.yaml"
+    shell:
+        """
+        bcftools norm -m -any -Ou {input.vcf} 2> {log} | bcftools view -i 'INFO/AC=0' -Ou | bcftools query -f '{params.q}' \\
+            | awk -v step=cna_mask -v order=5 -v status=removed -v reason=cna_mask -f {params.awk} | gzip > {output.tsv}
+        """
+
+rule manifest_snv_only:
+    input:
+        vcf = rules.cna_mask_vcf.output.vcf
+    output:
+        tsv = f"{MANIFEST}.snv_only.tsv.gz"
+    params:
+        awk = MANIFEST_AWK,
+        q = MANIFEST_Q
+    log:
+        "logs/manifest/{donor}.snv_only.log"
+    conda:
+        "envs/bcftools.yaml"
+    shell:
+        """
+        bcftools norm -m -any -Ou {input.vcf} 2> {log} | bcftools view -V snps -i 'INFO/AC>0' -Ou \\
+            | bcftools query -f '{params.q}' \\
+            | awk -v step=snv_only -v order=6 -v status=removed -v reason=non_snv -f {params.awk} | gzip > {output.tsv}
+        """
+
+rule manifest_snv_filter:
+    input:
+        vcf = rules.snv_filter.output.vcf,
+        ledger = rules.snv_filter.output.ledger
+    output:
+        tsv = f"{MANIFEST}.snv_filter.tsv.gz"
+    params:
+        awk = MANIFEST_AWK,
+        q = MANIFEST_Q_SNV
+    log:
+        "logs/manifest/{donor}.snv_filter.log"
+    conda:
+        "envs/bcftools.yaml"
+    shell:
+        """
+        bcftools query -i 'FILTER!="PASS" && INFO/AC>0' -f '{params.q}' {input.vcf} 2> {log} \\
+            | awk -v ledger={input.ledger} -v snv=1 -v status=removed -f {params.awk} | gzip > {output.tsv}
+        """
+
+rule manifest_read_filter:
+    input:
+        vcf = rules.read_filter.output.vcf,
+        ledger = rules.read_filter.output.ledger
+    output:
+        tsv = f"{MANIFEST}.read_filter.tsv.gz"
+    params:
+        awk = MANIFEST_AWK,
+        q = MANIFEST_Q_SNV
+    log:
+        "logs/manifest/{donor}.read_filter.log"
+    conda:
+        "envs/bcftools.yaml"
+    shell:
+        """
+        bcftools query -i 'FILTER!="PASS" && INFO/AC>0' -f '{params.q}' {input.vcf} 2> {log} \\
+            | awk -v ledger={input.ledger} -v snv=1 -v status=removed -f {params.awk} | gzip > {output.tsv}
+        """
+
+rule manifest_clonality:
+    input:
+        rf = rules.read_filter.output.vcf,
+        phylo = rules.phylo_input.output.vcf,
+        ledger = rules.phylo_input.output.ledger,
+        report = rules.phylo_input.output.report
+    output:
+        tsv = f"{MANIFEST}.clonality.tsv.gz"
+    params:
+        awk = MANIFEST_AWK,
+        q = MANIFEST_Q_SNV,
+        out = lambda wc, output: output.tsv.replace(".tsv.gz", ".phylo.tsv")
+    log:
+        "logs/manifest/{donor}.clonality.log"
+    conda:
+        "envs/bcftools.yaml"
+    shell:
+        """
+        step=$(awk -F '\\t' '$3 == "clonality" {{ print $2; exit }}' {input.ledger})
+        # SNV alleles in the phylogenetic input
+        bcftools norm -m -any -Ou {input.phylo} 2> {log} | bcftools query -f '%CHROM:%POS:%REF>%ALT\\n' > {params.out}
+        {{
+            bcftools query -i 'FILTER="PASS" && INFO/AC>0' -f '{params.q}' {input.rf} \\
+                | awk -v snv=1 -v status=. -v step=. -v order=$step -v reason=. -f {params.awk} \\
+                | awk -F '\\t' -v OFS='\\t' '
+                    FILENAME == ARGV[1] {{ out[$1] = 1; next }}
+                    {{ if ($6 in out) {{ $8 = "phylo_input"; $9 = "retained" }} else {{ $8 = "clonality"; $9 = "removed"; $10 = "no_clonal_carrier" }}; print }}
+                ' {params.out} -
+            # alleles added by the override, as their record allele in the joint input
+            awk -F '\\t' -v OFS='\\t' -v s=$step '
+                NR == 1 {{ for (i = 1; i <= NF; i++) c[$i] = i; next }}
+                $c["source"] == "input_vcf" && $c["phylo"] == "kept" {{
+                    print $1, $c["record_pos"], $c["record_pos"] + length($c["record_ref"]) - 1, $c["record_ref"],
+                          $c["record_alt"], $1 ":" $2 ":" $3 ">" $4, s, "phylo_input", "rescued", "rescue_sites"
+                }}' {input.report}
+        }} 2>> {log} | gzip > {output.tsv}
+        rm -f {params.out}
+        """
+
+rule filter_manifest:
+# All the per-step tables in one, sorted by position and indexed: tabix <manifest> chr1:12345-12345 lists every input
+# allele whose record covers that base, with the step that removed it (or 'retained' / 'rescued').
+    input:
+        tables = [f"{MANIFEST}.{s}.tsv.gz" for s in
+                  ("site_filter", "coverage_filter", "cna_mask", "snv_only", "snv_filter", "read_filter", "clonality")]
+    output:
+        tsv = f"{OUT}/{{donor}}/manifest/{{donor}}.filter_manifest.tsv.gz",
+        tbi = f"{OUT}/{{donor}}/manifest/{{donor}}.filter_manifest.tsv.gz.tbi"
+    resources:
+        mem_mb = 8000,
+        runtime = lambda wc, attempt: 120 * attempt
+    log:
+        "logs/manifest/{donor}.log"
+    conda:
+        "envs/bcftools.yaml"
+    shell:
+        """
+        {{
+            printf '#chrom\\tpos\\tend\\tref\\talt\\tsnv\\tstep_order\\tstep\\tstatus\\treason\\n'
+            gzip -dc {input.tables} | LC_ALL=C sort -t $'\\t' -k1,1 -k2,2n -k3,3n -k7,7n -S 2G -T $(dirname {output.tsv})
+        }} | bgzip > {output.tsv}
+        tabix -f -s 1 -b 2 -e 3 -c '#' {output.tsv}
+        # alleles per step and status
+        gzip -dc {output.tsv} | awk -F '\\t' 'NR > 1 {{ n[$7 "\\t" $8 "\\t" $9]++ }} END {{ for (k in n) print k "\\t" n[k] }}' \\
+            | sort -k1,1n > {log}
         """

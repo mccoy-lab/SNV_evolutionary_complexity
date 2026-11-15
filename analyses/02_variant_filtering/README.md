@@ -38,6 +38,7 @@ Every donor in `config.yaml` runs independently. The pipeline also records what 
    - Each step writes a table of the alleles, samples, and genotypes it removes. These are collected into one ledger per donor.
    - *Note:* Each SNV allele is attributed to the first step it fails.
    - The last step is the clonality filter: the clones it removes, and the PASS SNV alleles left with no alt genotype among the clonal clones (`no_clonal_carrier`), which are not in the phylogenetic input.
+   - **Filter manifest** (`manifest_*`, `filter_manifest`). The same attribution allele by allele: which step removed each allele of the input VCF. See [Filter manifest](#filter-manifest).
 11. **Clonality** (`clonality_counts`, `clonality`). Sequoia's binomial mixture model (`--mixmodel`)
     - Per clone, the VAFs at PASS autosomal SNVs where it has at least `min_alt` (4) alt reads are fit with a binomial mixture, truncated below `min_alt`. $k \in 1,2,3$ tried, $k$ selected with BIC.
     - A clone is isogenic when its major component (the one with the largest weight) has a VAF above `min_vaf` (0.40). Clones with `min_sites` (5) or fewer sites are not fit and, as in shortTL, are not kept.
@@ -47,6 +48,7 @@ Every donor in `config.yaml` runs independently. The pipeline also records what 
     - Each PASS site is rebuilt from its original record in the CNA-masked VCF, which `pgermlinepoly_input` names in `INFO/OLD_MULTI` (split) or `INFO/OLD_ATOM` (atomized).
     - Alleles are REF plus the PASS ALTs, as single bases. ALTs that failed a filter, deletions and `*` are dropped, and PL is subset to the genotypes among the kept alleles and rescaled.
     - Biallelic sites come out with the same PL and GT as `snv_filter`'s PASS records; CNA-masked clones stay `./.`.
+    - SNVs listed in `rescue_sites` that did not pass are added from the joint input VCF (see [Site-wise override](#site-wise-override)).
 13. **Synthetic germline** (`synthetic_germline`). The phylogenetic input plus a `synthetic_germline` sample, to root the tree:
     - Every site left is putatively somatic, so the donor's germline is homozygous reference at all of them. The sample is `0/0` at every record, with GQ `config['synthetic_germline']['gq']` (99).
     - PL is 0 for `0/0` and the GQ for every other genotype, one value per genotype of the record's alleles. DP is the median clone DP at the site, AD puts it all on REF, and AC/AN are recomputed.
@@ -93,6 +95,32 @@ All thresholds are in the `read_filter` section of `config.yaml`; a threshold se
 
 The flags that are off are still measured, and `read_filter_plots.pdf` shows their distributions, to help choose thresholds. The `AS` deficit assumes BWA alignments with `AS` tags; alleles whose mutant reads have no `AS` tag are not tested by `asmd`.
 
+#### Site-wise override
+
+To keep SNVs known to be somatic, set `rescue_sites` in `config.yaml` to a TSV with a header row and the columns `donor`, `chrom`, `pos`, `ref`, `alt`. Each row is one SNV allele: 1-based position, single-base REF and ALT, and contig names as in the VCF (`chr1`). Extra columns, such as a note, are ignored, as are rows for donors not in the config.
+
+The override acts at the end, in `phylo_input`; the filtering steps, their outputs, the clonality fit and the ledger are unchanged.
+
+`rescue/<donor>.rescue_report.tsv` lists each allele's `source` (`filters`, `input_vcf`, `not_in_input_vcf`, or `skipped` where PASS SNVs from two original records meet) and whether it is in the phylogenetic input (`kept`, `no_clonal_carrier`). Each donor's alleles are passed to the pipeline as a parameter.
+
+#### Filter manifest
+
+`manifest/<donor>.filter_manifest.tsv.gz` has one row per allele of the joint input VCF, at the first step that removed it, or with status `retained` if it is in the phylogenetic input. It is sorted and tabix-indexed, so you can look up a position:
+
+```bash
+tabix -h results/<donor>/manifest/<donor>.filter_manifest.tsv.gz chr1:12345-12345
+```
+
+| Column | Contents |
+|---|---|
+| `chrom`, `pos`, `end`, `ref`, `alt` | The allele as in the input VCF, split into one row per ALT but not trimmed or atomized; `end` = `pos` + length(`ref`) − 1, so a lookup finds every record covering the base |
+| `snv` | From `snv_filter` on: the SNV the allele was atomized to (`chrom:pos:ref>alt`); otherwise `.` |
+| `step_order`, `step` | The step, numbered as in the filter ledger |
+| `status` | `removed`, `retained` (in the phylogenetic input), or `rescued` (added by the [site-wise override](#site-wise-override); the allele is also listed at the step that removed it) |
+| `reason` | The filter: `vqsr`, `vqsr_or_site_mask`, `allele_trim`, `cna_mask`, `non_snv`, a `snv_filter` or read-level flag, `no_clonal_carrier`, `rescue_sites` |
+
+Each step's table is also kept (`manifest/<donor>.<step>.tsv.gz`).
+
 ### Inputs
 
 | Config key | Description |
@@ -102,6 +130,7 @@ The flags that are off are still measured, and `read_filter_plots.pdf` shows the
 | `output_dir` | Results directory (default `results`) |
 | `datasets.<name>.vcf_dir` / `bam_dir` | Fills `{vcf_dir}` and `{bam_dir}` in the path templates |
 | `datasets.<name>.donors.<donor>` | `sex` (M/F), optional `age`, `normals` (library: tissue), `exclude_libraries`, optional `ascat` overrides |
+| `rescue_sites` | Optional TSV of SNV alleles to add to the phylogenetic input, regardless of filtering outcomes (see [Site-wise override](#site-wise-override)) |
 
 
 ### Outputs
@@ -120,12 +149,14 @@ Each donor's results are in `results/<donor>/`:
 | `read_filter/<donor>.read_filter_plots.pdf` | One panel per read-level flag: histogram of its metric, stacked by allele fate; plus mutant vs REF alignment-score deficit |
 | `phylo/<donor>.grch38.snv_pass.vcf.gz` | **Input to CellPhy and SCM:** one record per PASS SNV site, multiallelic where several ALTs pass, clonal clones only |
 | `phylo/<donor>.grch38.snv_pass.synthetic_germline.vcf.gz` | The phylogenetic input plus a `synthetic_germline` sample (`0/0` at every site), to root the CellPhy tree |
+| `rescue/<donor>.rescue_report.tsv` | Per override allele: whether it passed the filters or was added from the joint input VCF, and whether it is in the phylogenetic input (empty without `rescue_sites`) |
 | `clonality/<donor>.clonality.tsv` | Per clone: sites used, mixture components (weight, VAF), the major component, and whether the clone is clonal |
 | `clonality/<donor>.clonal_samples.txt` | The clones kept for the phylogenetic input |
 | `clonality/<donor>.clonality.pdf` | Each clone's VAF histogram with its fitted components |
 | `ledger/<donor>.filter_ledger.tsv` | Alleles, samples and genotypes removed or retained at each step |
 | `ledger/<donor>.sample_fates.tsv` | One row per sample: its fate at sample removal, its clonality outcome (`clonal`, `non_clonal`, `too_few_sites`), and its genotypes at the CNA mask and at PASS sites |
 | `ledger/<donor>.filter_alluvial.pdf` | Alluvial plot of SNV alleles through the filtering steps |
+| `manifest/<donor>.filter_manifest.tsv.gz` | Every input allele and the step that removed it, sorted and tabix-indexed (with `manifest/<donor>.<step>.tsv.gz` per step) |
 | `site_filter/`, `coverage_filter/`, `cna_mask/`, `pgermlinepoly/` | The VCF after each intermediate step |
 | `coverage/<donor>.library_coverage.tsv` | Per-clone median depth and pass/fail |
 | `ascat/<clone>/`, `cnv/` | ASCAT fits, segments, and per-arm CNA calls and mask |
@@ -259,6 +290,13 @@ flowchart TB
     read_filter -.-> filter_ledger
     phylo_input -.-> filter_ledger
     filter_ledger --> filter_ledger_plot
+    manifest_steps[[manifest_*]] --> filter_manifest
+    site_filter -.-> manifest_steps
+    coverage_filter_vcf -.-> manifest_steps
+    cna_mask_vcf -.-> manifest_steps
+    snv_filter -.-> manifest_steps
+    read_filter -.-> manifest_steps
+    phylo_input -.-> manifest_steps
 
     snv_filter --> read_metrics[[read_metrics]]
     coverage_collect --> read_metrics
@@ -272,4 +310,5 @@ flowchart TB
     read_filter --> phylo_input
     cna_mask_vcf --> phylo_input
     phylo_input --> synthetic_germline
+    rescue_sites --> phylo_input
 ```
