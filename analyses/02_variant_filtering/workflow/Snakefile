@@ -874,8 +874,8 @@ checkpoint pgermlinepoly_input:
         vcf = rules.cna_mask_vcf.output.vcf,
         tbi = rules.cna_mask_vcf.output.tbi
     output:
-        vcf = temp(f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.cna_mask.split_snv.vcf.gz"),
-        tbi = temp(f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.cna_mask.split_snv.vcf.gz.tbi"),
+        vcf = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.cna_mask.split_snv.vcf.gz",
+        tbi = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.cna_mask.split_snv.vcf.gz.tbi",
         chroms = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.pgermlinepoly_chroms.txt",
         ledger = f"{LEDGER}.snv_only.tsv"
     params:
