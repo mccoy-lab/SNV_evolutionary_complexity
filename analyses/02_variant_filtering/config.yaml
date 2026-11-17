@@ -43,7 +43,7 @@ site_masks:
   extra_beds: []
 
 # Site-wise override: SNV alleles known to be somatic, added to the phylogenetic input.
-rescue_sites: null
+rescue_sites: "resources/override.tsv"
 
 # ASCAT parameters
 #   mode = matched:   logR/BAF relative to normal BAMs from the same donor (set per donor with ascat.normal: one library,
