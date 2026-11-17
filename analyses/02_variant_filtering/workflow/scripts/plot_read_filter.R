@@ -100,20 +100,29 @@ panels$strand <- panel("strand", minor,
                        sprintf("Minor-strand share of mutant reads (alleles with >= %g)", P$strand_min_reads),
                        sprintf("removed: < %g", P$strand_min_frac), P$strand_min_frac, binwidth = 0.025, boundary = 0)
 
-# mutant vs REF reads: alignment-score deficit (points above the diagonal: mutant reads align worse)
-sc <- d[!is.na(as_deficit_median) & !is.na(ref_as_deficit_median)]
-sc[, fate := factor(ifelse(filter == "PASS", "PASS", "removed"), levels = c("removed", "PASS"))]
-lim <- range(c(0, sc$as_deficit_median, sc$ref_as_deficit_median), na.rm = TRUE)
-scatter <- ggplot(sc, aes(ref_as_deficit_median, as_deficit_median, colour = fate)) +
+# mutant vs REF reads: alignment-score deficit (above the diagonal: mutant reads align worse).
+sc <- d[!is.na(as_deficit_median) & !is.na(ref_as_deficit_median),
+        .(x = round(ref_as_deficit_median), y = round(as_deficit_median),
+          fate = factor(ifelse(filter == "PASS", "PASS", "removed"), levels = c("removed", "PASS")))]
+sc <- sc[, .(k = .N), by = .(x, y, fate)]
+# axes cropped to where 99% of alleles fall on both axes (a long tail would squeeze the rest into a corner)
+q99 <- function(v, w) { o <- order(v); v[o][which(cumsum(w[o]) >= 0.99 * sum(w))[1]] }
+top <- if (nrow(sc)) max(q99(sc$x, sc$k), q99(sc$y, sc$k), if (on[["asmd"]]) P$max_as_deficit + 2) else 1
+n_out <- sc[x > top | y > top, sum(k)]
+lim <- c(-0.5, top + 0.5)
+scatter <- ggplot(sc, aes(x, y, fill = k)) +
+  geom_tile(width = 1, height = 1) +
   geom_abline(slope = 1, intercept = 0, linewidth = 0.3, colour = greys[4]) +
-  geom_jitter(width = 0.2, height = 0.2, size = 0.7, alpha = 0.6) +
-  scale_colour_manual(values = c(removed = "#D99C4C", PASS = "#201158"), name = NULL) +
-  coord_equal(xlim = lim, ylim = lim) +
+  (if (nrow(sc)) facet_wrap(~fate, nrow = 1, drop = FALSE)) +
+  scale_fill_continuous_sequential(palette = "Purples 3", begin = 0.2, transform = "log10", labels = short_num, name = "Alleles") +
+  coord_equal(xlim = lim, ylim = lim, expand = FALSE) +
   labs(x = "Median (read length - AS), REF reads", y = "Median (read length - AS), mutant reads",
-       title = "Mutant vs REF reads in the carriers", subtitle = "Above the diagonal: mutant reads align worse") +
-  base_theme + theme(legend.position = c(0.05, 0.95), legend.justification = c(0, 1),
-                     legend.text = element_text(size = 7), legend.key.size = unit(8, "pt"))
-if (on[["asmd"]]) scatter <- scatter + geom_hline(yintercept = P$max_as_deficit + 0.25, linetype = "dashed",
+       title = "Mutant vs REF reads in the carriers", subtitle = paste0("Above the diagonal: mutant reads align worse",
+                         if (n_out > 0) paste0("\n", short_num(n_out), " alleles beyond the axes, not shown"))) +
+  base_theme + theme(legend.position = "right", legend.text = element_text(size = 6),
+                     legend.title = element_text(size = 7), legend.key.width = unit(6, "pt"),
+                     strip.background = element_blank(), strip.text = element_text(size = 7))
+if (on[["asmd"]]) scatter <- scatter + geom_hline(yintercept = P$max_as_deficit + 0.5, linetype = "dashed",
                                                   linewidth = 0.35, colour = greys[1])
 
 # overview: alleles removed by each flag that is on, by that flag alone or with others
