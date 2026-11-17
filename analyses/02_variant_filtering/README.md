@@ -112,13 +112,13 @@ All thresholds are in the `read_filter` section of `config.yaml`; a threshold se
 
 | FILTER | Flags an allele when | Default |
 |---|---|---|
-| `few_mut_reads` | fewer than `min_mut_reads` mutant reads (too few for the medians) | 4 |
+| `few_mut_reads` | fewer than `min_mut_reads` mutant reads (too few for the medians) | 5 |
 | `asmd` | the median alignment-score deficit of mutant reads is $>$ `max_as_deficit` (ASMD $\ge$ 140) | 11 |
 | `clpm` | the median soft-clipped bases of mutant reads is $>$ `max_clip_median` (CLPM = 0) | 0 |
 | `mut_mapq` | the median MAPQ of mutant reads is $<$ `min_mut_mapq` (CaVEMan MQ uses the mean); reads below `min_read_mapq` are already not counted | off |
 | `read_end` | the median distance of the mutant base from the nearer read end is $<$ `min_pos_median` (CaVEMan RP) | off |
 | `low_bq` | the share of mutant bases with base quality $\ge$ 25 is $<$ `min_bq25_frac` (CaVEMan DTH); always passes while `min_base_qual` $\ge$ 25 | off |
-| `strand` | at alleles with $\ge$ `strand_min_reads` mutant reads, the minor strand has $<$ `strand_min_frac` of them | off |
+| `strand` | at alleles with $\ge$ `strand_min_reads` mutant reads, the minor strand has $<$ `strand_min_frac` of them | 5 reads, 0.1 |
 
 The flags that are off are still measured, and `read_filter_plots.pdf` shows their distributions, to help choose thresholds. The `AS` deficit assumes BWA alignments with `AS` tags; alleles whose mutant reads have no `AS` tag are not tested by `asmd`.
 
