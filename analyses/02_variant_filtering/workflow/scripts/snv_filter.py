@@ -36,6 +36,9 @@ Filters (FILTER IDs):
   low_gq            median GQ < min_gq over non-missing clones with reads, or over carriers (Amalgam lowGQ)
   pon               site and allele in the 1KGP panel of normals
 Carrier: NV >= carrier_min_alt and VAF >= vaf_present. Non-carrier: VAF < vaf_absent.
+
+Per-clone sensitivity (Mitchell et al. 2022, Supplementary Methods): the share of heterozygous germline SNVs
+for which a clone is called a carrier, by the same carrier rule as somatic SNVs. 
 """
 
 import argparse
@@ -43,6 +46,7 @@ import gzip
 import json
 import logging
 import math
+import re
 import sys
 import time
 
@@ -128,6 +132,25 @@ def hemizygous(chrom, pos, male):
     return not any(s <= pos <= e for s, e in PAR[chrom])
 
 
+AUTOSOME = re.compile(r"^(chr)?\d+$")
+
+# filters that use only their own site's values (no BH), so the sensitivity truth set can apply them per site
+SITE_FILTERS = ("depth", "missing", "min_informative", "low_gq")
+SENS_STATES = ("called", "noncarrier_reads", "no_reads", "cna_masked")   # per-clone outcome at a truth site
+
+
+def site_flags(P, mean_depth, dp_scale, n_missing, n_clones, n_informative, median_gq, median_gq_carriers):
+    """The SITE_FILTERS flags; works on one site (scalars) or on arrays of sites."""
+    a = lambda x: np.asarray(x, float)
+    mean_depth, dp_scale, n_missing, n_clones = a(mean_depth), a(dp_scale), a(n_missing), a(n_clones)
+    return {
+        "depth": ~((mean_depth > P["min_depth"] * dp_scale) & (mean_depth < P["max_depth"] * dp_scale)),
+        "missing": n_missing / np.maximum(n_clones, 1) >= P["max_missing"],
+        "min_informative": a(n_informative) < P["min_informative"],
+        "low_gq": (a(median_gq) < P["min_gq"]) | (a(median_gq_carriers) < P["min_gq"]),
+    }
+
+
 def int_field(v, name, n):
     """FORMAT integer field as float array (n, k), NaN where missing."""
     a = v.format(name)
@@ -154,6 +177,14 @@ def collect(vcf_path, P, male, cna_path, expected=None, interval=60.0):
                 f = line.rstrip("\n").split("\t")
                 if len(f) >= 4 and f[3] in col:
                     cna.setdefault(f[0], []).append((int(f[1]), int(f[2]), col[f[3]]))
+    # sensitivity truth sites: per clone, counts of each SENS_STATES outcome and the summed depth (not CNA-masked)
+    sens_lo, sens_hi = P["sensitivity_vaf"]
+    sens_filters = list(P["sensitivity_filters"])
+    if set(sens_filters) - set(SITE_FILTERS):
+        sys.exit(f"sensitivity_filters must be among {', '.join(SITE_FILTERS)}: {sens_filters}")
+    sens = {k: np.zeros(n, np.int64) for k in SENS_STATES}
+    sens_depth = np.zeros(n)
+    n_truth = 0
     log.info(f"per-site statistics: {vcf_path}, {n} clones, sex {'M' if male else 'F'}, "
              f"{sum(map(len, cna.values()))} CNA mask regions, ~{expected or '?'} sites expected")
     prog = Progress("sites", expected, interval)
@@ -224,6 +255,19 @@ def collect(vcf_path, P, male, cna_path, expected=None, interval=60.0):
         mean_depth = np.nan_to_num(nr[depth_clones], nan=0.0).mean() if depth_clones.any() else np.nan
         gt_state.append(np.where(called, 0, np.where(in_cna, 2, 1)).astype(np.int8))
 
+        # sensitivity: a truth site is chosen from per-site values only, then each clone's outcome is counted
+        pooled_vaf = x / tot if tot > 0 else np.nan
+        if (AUTOSOME.match(v.CHROM) and sens_lo <= pooled_vaf <= sens_hi and not any(
+                site_flags(P, mean_depth, dp_scale, n - n_ok, n, n_ok, med_gq, med_gq_car)[k] for k in sens_filters)):
+            n_truth += 1
+            car_all = np.zeros(n, bool)
+            car_all[np.flatnonzero(ok)[carrier]] = True
+            sens["cna_masked"] += in_cna
+            sens["called"] += car_all & ~in_cna
+            sens["noncarrier_reads"] += ok & ~car_all & ~in_cna
+            sens["no_reads"] += ~ok & ~in_cna
+            sens_depth += np.where(in_cna, 0.0, np.nan_to_num(nr, nan=0.0))
+
         pp = v.INFO.get("ppGermlinePoly")
         rho = v.INFO.get("rhobeta")
         rows.append((
@@ -245,6 +289,11 @@ def collect(vcf_path, P, male, cna_path, expected=None, interval=60.0):
     S["ac_pos"] = np.array(ac_pos, bool)
     S["gt_state"] = np.vstack(gt_state) if rows else np.zeros((0, n), np.int8)
     S["samples"] = np.array(samples)
+    for k in SENS_STATES:
+        S[f"sens_{k}"] = sens[k]
+    S["sens_depth"] = sens_depth
+    S["sens_n_truth"] = np.array(n_truth)
+    log.info(f"sensitivity truth sites: {n_truth:,}")
     return S
 
 
@@ -254,6 +303,27 @@ def stats(args):
     with open(args.out, "wb") as fh:
         np.savez_compressed(fh, **S)
     log.info(f"wrote {args.out}")
+
+
+def write_sensitivity(path, chunks, samples):
+    """Per-clone sensitivity over the truth sites of every chromosome (see the module docstring)."""
+    n = len(samples)
+    tot = {k: sum((c[f"sens_{k}"] for c in chunks), np.zeros(n, np.int64)) for k in SENS_STATES}
+    depth = sum((c["sens_depth"] for c in chunks), np.zeros(n))
+    n_truth = int(sum(int(c["sens_n_truth"]) for c in chunks))
+    assessed = n_truth - tot["cna_masked"]
+    ratio = lambda a, b: f"{a / b:.6g}" if b > 0 else "NA"
+    with open(path, "w") as fh:
+        fh.write("sample\tn_truth_sites\tn_assessed\t" + "\t".join(f"n_{k}" for k in SENS_STATES) +
+                 "\tmean_depth\tsensitivity\tsensitivity_incl_masked\n")
+        for i, s in enumerate(samples):
+            fh.write("\t".join([s, str(n_truth), str(int(assessed[i]))] + [str(int(tot[k][i])) for k in SENS_STATES] +
+                               [ratio(depth[i], assessed[i]), ratio(tot["called"][i], assessed[i]),
+                                ratio(tot["called"][i], n_truth)]) + "\n")
+    sv = tot["called"][assessed > 0] / assessed[assessed > 0]
+    log.info(f"sensitivity: {n_truth:,} truth sites" + (
+        f"; per clone median {np.median(sv):.3f}, range {sv.min():.3f}-{sv.max():.3f}" if len(sv) else ""))
+    log.info(f"wrote {path}")
 
 
 def apply(args):
@@ -267,7 +337,8 @@ def apply(args):
     if any(list(c["samples"]) != samples for c in chunks):
         sys.exit("chunks disagree on the sample order")
     full = [c for c in chunks if len(c["pos"])]
-    cols = [k for k in chunks[0] if k not in ("samples", "ac_pos", "gt_state")] if chunks else []
+    cols = [k for k in chunks[0] if k not in ("samples", "ac_pos", "gt_state") and not k.startswith("sens_")] \
+        if chunks else []
     m = sum(len(c["pos"]) for c in full)
     S = {c: np.concatenate([x[c] for x in full]) if full else np.array([]) for c in cols}
     ac_pos = np.concatenate([x["ac_pos"] for x in full]) if full else np.array([], bool)
@@ -281,18 +352,19 @@ def apply(args):
     log.info("Benjamini-Hochberg over all sites: " + ", ".join(
         f"{k} {int((~np.isnan(q)).sum()):,} tested" for k, q in
         (("germline", germ_q), ("alt_in_noncarriers", non_q))))
-    dps = f("dp_scale")
+    site = site_flags(P, f("mean_depth"), f("dp_scale"), f("n_missing"), f("n_clones"), f("n_informative"),
+                      f("median_gq"), f("median_gq_carriers"))
     flags = {
-        "depth": ~((f("mean_depth") > P["min_depth"] * dps) & (f("mean_depth") < P["max_depth"] * dps)),
+        "depth": site["depth"],
         "germline": ~(germ_log10q < P["germline_log10q"]),          # untested (no reads) is flagged too
         "pgp_germline": f("pgp_germline_prob") > P["pgp_germline"],
         "bb_artifact": (f("rhobeta") <= P["max_rho"]) & (f("n_alt_clones") >= 2),
         "uninformative": (f("n_carriers") == 0) | (f("n_carriers") == f("n_informative")),
         "low_vaf": f("low_vaf_p") <= P["low_vaf_p"],                 # raw p, as in Sequoia
         "alt_in_noncarriers": non_q < P["noncarrier_q"],
-        "missing": f("n_missing") / np.maximum(f("n_clones"), 1) >= P["max_missing"],
-        "min_informative": f("n_informative") < P["min_informative"],
-        "low_gq": (f("median_gq") < P["min_gq"]) | (f("median_gq_carriers") < P["min_gq"]),
+        "missing": site["missing"],
+        "min_informative": site["min_informative"],
+        "low_gq": site["low_gq"],
         "pon": S["pon"].astype(bool) if m else np.array([], bool),
     }
     names = list(FILTERS)
@@ -346,6 +418,10 @@ def apply(args):
             only = int((F[:, j] & (F.sum(axis=1) == 1)).sum()) if m else 0
             fh.write(f"{k}\t{int(F[:, j].sum()) if m else 0}\t{only}\n")
 
+    # ---- per-clone sensitivity ----
+    if args.sensitivity:
+        write_sensitivity(args.sensitivity, chunks, samples)
+
     # ---- filter ledger ----
     # Alleles with AC > 0 (the CNA mask's are attributed there) are assigned to the first flag they fail.
     # Then annotate each clone's genotypes: called, missing inside its CNA mask regions (CNA-masked), or otherwise missing (caller no-call).
@@ -386,6 +462,7 @@ def main():
     b.add_argument("--stats", required=True, help="per-site statistics (TSV, gzipped)")
     b.add_argument("--summary", required=True, help="sites per filter (TSV)")
     b.add_argument("--params", required=True, help="snv_filter settings as a JSON object")
+    b.add_argument("--sensitivity", help="per-clone sensitivity on heterozygous germline SNVs (TSV, optional)")
     b.add_argument("--ledger", help="filter-ledger table to write (optional)")
     b.add_argument("--donor", default=".", help="donor name for the ledger")
     b.add_argument("--ledger-step", type=int, default=8, help="ledger step number of the first flag")

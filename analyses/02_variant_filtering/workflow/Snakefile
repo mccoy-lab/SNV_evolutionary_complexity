@@ -1145,6 +1145,7 @@ rule snv_filter:
         tbi = f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz.tbi",
         stats = f"{OUT}/{{donor}}/snv_filter/{{donor}}.snv_filter_sites.tsv.gz",
         summary = f"{OUT}/{{donor}}/snv_filter/{{donor}}.snv_filter_summary.tsv",
+        sensitivity = f"{OUT}/{{donor}}/snv_filter/{{donor}}.sensitivity.tsv",
         ledger = f"{LEDGER}.snv_filter.tsv"
     params:
         tmp = lambda wc, output: output.vcf.replace(".vcf.gz", ".input.bcf"),
@@ -1164,7 +1165,7 @@ rule snv_filter:
             | bcftools view -v snps -Ob -o {params.tmp} 2>> {log}
         python {params.script} apply --vcf {params.tmp} --chunks {input.stats} --out {output.vcf} \\
             --stats {output.stats} --summary {output.summary} --params '{params.settings}' \\
-            --ledger {output.ledger} --donor {wildcards.donor} --ledger-step 8 2>> {log}
+            --sensitivity {output.sensitivity} --ledger {output.ledger} --donor {wildcards.donor} --ledger-step 8 2>> {log}
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
         rm -f {params.tmp}
         cat {output.summary} >> {log}
@@ -1178,7 +1179,8 @@ rule snv_filter_plot:
         pdf = f"{OUT}/{{donor}}/snv_filter/{{donor}}.snv_filter_plots.pdf"
     params:
         script = f"{workflow.basedir}/scripts/plot_snv_filter.R",
-        settings = json.dumps(config["snv_filter"])
+        # the script parses a flat JSON of numbers, so the list-valued sensitivity settings are left out
+        settings = json.dumps({k: v for k, v in config["snv_filter"].items() if not isinstance(v, list)})
     resources:
         mem_mb = 16000
     log:

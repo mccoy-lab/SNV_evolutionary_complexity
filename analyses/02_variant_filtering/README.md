@@ -79,6 +79,15 @@ A clone is a carrier when $N_V \ge$ `carrier_min_alt` and VAF $\ge$ `vaf_present
 
 In males, chrX and chrY outside the pseudoautosomal regions are treated as hemizygous, as in Sequoia: the expected VAF is 0.95, the depth bounds are halved and the VAF thresholds are doubled.
 
+#### Per-clone sensitivity
+
+`snv_filter` also estimates each clone's sensitivity, as in [Mitchell et al. 2022](https://www.nature.com/articles/s41586-022-04786-y) (Supplementary Methods).
+
+- **Truth sites** are autosomal SNVs whose pooled VAF over non-missing clones is within `config['snv_filter']['sensitivity_vaf']` (0.4–0.6), and that pass the site-level filters in `config['snv_filter']['sensitivity_filters']` (`depth`, `missing`, `min_informative`, `low_gq`).
+- `sensitivity` = called / assessed, where assessed excludes the clone's CNA-masked sites. 
+
+The counts are made per chromosome in `snv_filter_stats` and summed in `snv_filter`.
+
 #### Read-level flags
 
 All thresholds are in the `read_filter` section of `config.yaml`; a threshold set to `null` turns its flag off. Every metric is over the mutant reads pooled across the allele's carrier clones.
@@ -180,6 +189,7 @@ Each donor's results are in `results/<donor>/`:
 | `snv_filter/<donor>.grch38.snv_filter.vcf.gz` | **Final call set:** biallelic SNVs, soft-masked in `FILTER` |
 | `snv_filter/<donor>.snv_filter_sites.tsv.gz` | The per-site statistics behind each filter |
 | `snv_filter/<donor>.snv_filter_summary.tsv` | Sites flagged by each filter |
+| `snv_filter/<donor>.sensitivity.tsv` | Per clone: truth sites, outcome counts, mean depth and sensitivity (see [Per-clone sensitivity](#per-clone-sensitivity)) |
 | `snv_filter/<donor>.snv_filter_plots.pdf` | One panel per filter: histogram of the statistic it thresholds, stacked by site fates |
 | `read_filter/<donor>.grch38.read_filter.vcf.gz` | The `snv_filter` PASS alleles, soft-masked by the read-level flags in `FILTER`; its PASS alleles are the input to clonality and the phylogenetic input |
 | `read_filter/<donor>.read_metrics.tsv.gz` | The per-allele mutant-read metrics behind each read-level flag |
