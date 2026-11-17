@@ -103,8 +103,7 @@ snv_filter:
   max_missing: 0.2                # [Amalgam missing_data]: flag sites where this share or more of clones is missing, CNA-masked clones included (missing)
   min_informative: 3              # [this pipeline]: flag sites with fewer non-missing clones than this (min_informative)
   min_gq: 30                      # [Amalgam lowGQ]: flag when median GQ over clones with reads, or over carriers, is below this (low_gq)
-  # Per-clone sensitivity (Mitchell et al. 2022): share of heterozygous germline SNVs where the clone is a carrier
-  sensitivity_vaf: [0.4, 0.6]     # [this pipeline]: truth sites are autosomal SNVs with a pooled VAF (non-missing clones) in this range
+  sensitivity_vaf: [0.4, 0.6]     # truth sites are autosomal SNVs with a pooled VAF (non-missing clones) in this range
   sensitivity_filters: [depth, missing, min_informative, low_gq]   # [this pipeline]: site-level filters a truth site must pass (any of these four)
 
 # Clonality: Sequoia's binomial mixture model (--mixmodel)
