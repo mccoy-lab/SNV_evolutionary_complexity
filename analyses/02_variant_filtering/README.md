@@ -22,7 +22,7 @@ Every donor in `config.yaml` runs independently. The pipeline also records what 
    - A clone's chromosome arm is called altered when altered ASCAT segments cover at least `config['cna_mask']['min_arm_frac']` of the arm's segmented span.
    - A whole chromosome is called altered when all of its assessable arms are.
    - The clone's genotypes inside these regions are set to missing.
-7. **pGermlinePoly** (`pgermlinepoly_input`, `pgermlinepoly_chrom`, `pgermlinepoly`).
+7. **pGermlinePoly** (`pgermlinepoly_input`, `pgermlinepoly_chroms`, `pgermlinepoly_chrom`, `pgermlinepoly`).
    - Only SNVs are kept, and each one is scored for germline polymorphism vs somatic origin.
    - Runs one job per chromosome, then concatenates the results in VCF order.
 8. **Site-wise SNV filter** (`snv_filter_stats`, `snv_filter`). Scatter/gather across chromosomes:
@@ -204,10 +204,11 @@ Each donor's results are in `results/<donor>/`:
 | `filter_stats/<donor>.filter_counts.tsv` | Alleles, samples and genotypes removed or retained at each step (per-step tables in `filter_stats/filter_counts/`) |
 | `filter_stats/<donor>.sample_fates.tsv` | One row per sample: its fate at sample removal, its clonality outcome (`clonal`, `non_clonal`, `too_few_sites`), and its genotypes at the CNA mask and at PASS sites |
 | `filter_stats/<donor>.filter_counts.pdf` | Alluvial plot of SNV alleles through the filtering steps |
-| `filter_stats/<donor>.allele_fates.tsv.gz` | Every input allele and the step that removed it, sorted and tabix-indexed (per-step tables in `filter_stats/allele_fates/`) |
-| `site_filter/`, `coverage_filter/`, `cna_mask/`, `pgermlinepoly/` | The VCF after each intermediate step |
+| `filter_stats/<donor>.allele_fates.tsv.gz` | Every input allele and the step that removed it, sorted and tabix-indexed |
+| `vqsr/<donor>.{snp,indel}.tranches` | VQSR truth sensitivity, Ti/Tv and variant counts per tranche |
+| `pgermlinepoly/<donor>.pgermlinepoly_em.tsv` | pGermlinePoly EM estimates per chromosome |
 | `coverage/<donor>.library_coverage.tsv` | Per-clone median depth and pass/fail |
-| `ascat/<clone>/`, `cnv/` | ASCAT fits, segments, and per-arm CNA calls and mask |
+| `ascat/<clone>/`, `cnv/` | ASCAT plots (raw/corrected logR and BAF, segmentation, profile, sunrise), segments, metrics, the fit (`.RData`: `ascat.output`, `qc`), and per-arm CNA calls and mask |
 
 Logs are in `logs/<step>/`.
 
@@ -316,14 +317,16 @@ flowchart TB
     arm_cna --> cna_mask_vcf
     coverage_filter_vcf --> cna_mask_vcf
 
-    cna_mask_vcf --> pgermlinepoly_input{{pgermlinepoly_input}}
+    cna_mask_vcf --> pgermlinepoly_input
+    pgermlinepoly_input --> pgermlinepoly_chroms{{pgermlinepoly_chroms}}
     pgermlinepoly_input --> pgermlinepoly_config
     pgermlinepoly_input --> pgermlinepoly_chrom[[pgermlinepoly_chrom]]
+    pgermlinepoly_chroms --> pgermlinepoly_chrom
     pgermlinepoly_config --> pgermlinepoly_chrom
     pgermlinepoly_chrom --> pgermlinepoly
 
     pgermlinepoly --> snv_filter_stats[[snv_filter_stats]]
-    pgermlinepoly_input --> snv_filter_stats
+    pgermlinepoly_chroms --> snv_filter_stats
     download_1kgp_pon --> snv_filter_stats
     arm_cna --> snv_filter_stats
     snv_filter_stats --> snv_filter

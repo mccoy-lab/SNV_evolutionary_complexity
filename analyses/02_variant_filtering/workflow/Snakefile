@@ -199,6 +199,7 @@ localrules:
     chrom_arms,
     arm_cna,
     pgermlinepoly_config,
+    pgermlinepoly_chroms,
     rescue_sites,
     filter_counts,
     filter_counts_plot
@@ -327,7 +328,7 @@ rule vqsr_recalibrate:
     output:
         recal = temp(f"{OUT}/{{donor}}/vqsr/{{donor}}.{{mode}}.recal"),
         idx = temp(f"{OUT}/{{donor}}/vqsr/{{donor}}.{{mode}}.recal.idx"),
-        tranches = temp(f"{OUT}/{{donor}}/vqsr/{{donor}}.{{mode}}.tranches")
+        tranches = f"{OUT}/{{donor}}/vqsr/{{donor}}.{{mode}}.tranches"           # kept: VQSR performance per tranche
     params:
         mode = lambda wc: wc.mode.upper(),
         annotations = lambda wc: " ".join(f"-an {a}" for a in config["vqsr"][wc.mode]["annotations"]),
@@ -418,8 +419,8 @@ rule site_filter:
         tbi = rules.vqsr_apply.output.tbi,
         mask = rules.site_mask_bed.output.bed
     output:
-        vcf = f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.vcf.gz",
-        tbi = f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.vcf.gz.tbi",
+        vcf = temp(f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.vcf.gz"),
+        tbi = temp(f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.vcf.gz.tbi"),
         ledger = f"{LEDGER}.site_filter.tsv"
     params:
         ledger = LEDGER_SH
@@ -524,8 +525,8 @@ rule coverage_filter_vcf:
         tbi = rules.site_filter.output.tbi,
         drop = rules.coverage_collect.output.drop
     output:
-        vcf = f"{OUT}/{{donor}}/coverage_filter/{{donor}}.grch38.coverage_filter.vcf.gz",
-        tbi = f"{OUT}/{{donor}}/coverage_filter/{{donor}}.grch38.coverage_filter.vcf.gz.tbi",
+        vcf = temp(f"{OUT}/{{donor}}/coverage_filter/{{donor}}.grch38.coverage_filter.vcf.gz"),
+        tbi = temp(f"{OUT}/{{donor}}/coverage_filter/{{donor}}.grch38.coverage_filter.vcf.gz.tbi"),
         ledger = f"{LEDGER}.coverage_filter.tsv"
     threads: 4
     resources:
@@ -850,8 +851,8 @@ rule cna_mask_vcf:
         tbi = rules.coverage_filter_vcf.output.tbi,
         mask = rules.arm_cna.output.mask
     output:
-        vcf = f"{OUT}/{{donor}}/cna_mask/{{donor}}.grch38.cna_mask.vcf.gz",
-        tbi = f"{OUT}/{{donor}}/cna_mask/{{donor}}.grch38.cna_mask.vcf.gz.tbi",
+        vcf = temp(f"{OUT}/{{donor}}/cna_mask/{{donor}}.grch38.cna_mask.vcf.gz"),
+        tbi = temp(f"{OUT}/{{donor}}/cna_mask/{{donor}}.grch38.cna_mask.vcf.gz.tbi"),
         ledger = f"{LEDGER}.cna_mask.tsv"
     params:
         ledger = LEDGER_SH
@@ -932,17 +933,16 @@ rule cna_mask_vcf:
 ## -- Germline polymorphism filtering -- ##
 # Scores every SNV in the CNA-masked VCF for germline polymorphism vs somatic origin.
 
-checkpoint pgermlinepoly_input:
+rule pgermlinepoly_input:
 # pGermlinePoly reads only biallelic SNP records, so multiallelic records are split into one biallelic record 
 # per ALT allele. An SNV sharing a record with a deletion keeps the deletion's long REF after the split (e.g.
-# CGTG>AGTG); norm --atomize trims it to the one changed base (C>A), shifting POS if needed. 
+# CGTG>AGTG); norm --atomize trims it to the one changed base (C>A), shifting POS if needed.
     input:
         vcf = rules.cna_mask_vcf.output.vcf,
         tbi = rules.cna_mask_vcf.output.tbi
     output:
-        vcf = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.cna_mask.split_snv.vcf.gz",
-        tbi = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.cna_mask.split_snv.vcf.gz.tbi",
-        chroms = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.pgermlinepoly_chroms.txt",
+        vcf = temp(f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.cna_mask.split_snv.vcf.gz"),
+        tbi = temp(f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.cna_mask.split_snv.vcf.gz.tbi"),
         ledger = f"{LEDGER}.snv_only.tsv"
     params:
         awk = f"{workflow.basedir}/scripts/zero_missing_ad.awk",
@@ -964,8 +964,6 @@ checkpoint pgermlinepoly_input:
             | bcftools +fill-tags -Oz -o {output.vcf} -- -t 'INFO/DP:1=int(sum(FMT/DP))' 2>> {log}
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
         echo "$(bcftools index -n {output.vcf}) biallelic SNV records" >> {log}
-        # contig, length, records -> contigs with records
-        bcftools index -s {output.vcf} | awk '$3 > 0 {{print $1}}' > {output.chroms}
 
         # ledger, step 6: non-SNV alleles removed (indel, MNP, '*')
         {{
@@ -974,10 +972,26 @@ checkpoint pgermlinepoly_input:
         }} > {output.ledger} 2>> {log}
         """
 
+checkpoint pgermlinepoly_chroms:
+    input:
+        vcf = rules.pgermlinepoly_input.output.vcf,
+        tbi = rules.pgermlinepoly_input.output.tbi
+    output:
+        chroms = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.pgermlinepoly_chroms.txt"
+    log:
+        "logs/pgermlinepoly/{donor}.chroms.log"
+    conda:
+        "envs/pgermlinepoly.yaml"
+    shell:
+        """
+        # contig, length, records -> contigs with records
+        bcftools index -s {input.vcf} 2> {log} | awk '$3 > 0 {{print $1}}' > {output.chroms}
+        """
+
 def pgermlinepoly_chunks(kind):
-    # per-chromosome pGermlinePoly outputs, once pgermlinepoly_input has listed the chromosomes
+    # per-chromosome pGermlinePoly outputs, once pgermlinepoly_chroms has listed the chromosomes
     def inner(wildcards):
-        chroms = open(checkpoints.pgermlinepoly_input.get(donor=wildcards.donor).output.chroms).read().split()
+        chroms = open(checkpoints.pgermlinepoly_chroms.get(donor=wildcards.donor).output.chroms).read().split()
         return expand(rules.pgermlinepoly_chrom.output[kind], donor=wildcards.donor, chrom=chroms)
     return inner
 
@@ -1047,8 +1061,8 @@ rule pgermlinepoly:
         vcfs = pgermlinepoly_chunks("vcf"),
         tbis = pgermlinepoly_chunks("tbi")
     output:
-        vcf = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.pgermlinepoly.vcf.gz",
-        tbi = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.pgermlinepoly.vcf.gz.tbi",
+        vcf = temp(f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.pgermlinepoly.vcf.gz"),
+        tbi = temp(f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.grch38.pgermlinepoly.vcf.gz.tbi"),
         em = f"{OUT}/{{donor}}/pgermlinepoly/{{donor}}.pgermlinepoly_em.tsv",
         ledger = f"{LEDGER}.pgermlinepoly.tsv"
     params:
@@ -1091,8 +1105,8 @@ rule pgermlinepoly:
 ## -- Site-wise SNV filter -- ##
 
 def snv_filter_chunks(wildcards):
-    # per-chromosome snv_filter statistics, once pgermlinepoly_input has listed the chromosomes (in VCF order)
-    chroms = open(checkpoints.pgermlinepoly_input.get(donor=wildcards.donor).output.chroms).read().split()
+    # per-chromosome snv_filter statistics, once pgermlinepoly_chroms has listed the chromosomes (in VCF order)
+    chroms = open(checkpoints.pgermlinepoly_chroms.get(donor=wildcards.donor).output.chroms).read().split()
     return expand(rules.snv_filter_stats.output.stats, donor=wildcards.donor, chrom=chroms)
 
 rule snv_filter_stats:
@@ -1203,7 +1217,7 @@ def clone_bams(wildcards):
 
 def read_metrics_chunks(wildcards):
     # per-chromosome read metrics, in VCF order (as snv_filter_chunks)
-    chroms = open(checkpoints.pgermlinepoly_input.get(donor=wildcards.donor).output.chroms).read().split()
+    chroms = open(checkpoints.pgermlinepoly_chroms.get(donor=wildcards.donor).output.chroms).read().split()
     return expand(rules.read_metrics.output.metrics, donor=wildcards.donor, chrom=chroms)
 
 rule read_metrics:
@@ -1502,7 +1516,7 @@ rule allele_fates_site_filter:
         tbi = rules.site_filter.output.tbi,
         mask = rules.site_mask_bed.output.bed
     output:
-        tsv = f"{ALLELE_FATES}.site_filter.tsv.gz"
+        tsv = temp(f"{ALLELE_FATES}.site_filter.tsv.gz")
     params:
         awk = ALLELE_FATES_AWK,
         q = ALLELE_FATES_Q,
@@ -1532,7 +1546,7 @@ rule allele_fates_coverage_filter:
         before = rules.site_filter.output.vcf,
         after = rules.coverage_filter_vcf.output.vcf
     output:
-        tsv = f"{ALLELE_FATES}.coverage_filter.tsv.gz"
+        tsv = temp(f"{ALLELE_FATES}.coverage_filter.tsv.gz")
     params:
         awk = ALLELE_FATES_AWK
     resources:
@@ -1555,7 +1569,7 @@ rule allele_fates_cna_mask:
     input:
         vcf = rules.cna_mask_vcf.output.vcf
     output:
-        tsv = f"{ALLELE_FATES}.cna_mask.tsv.gz"
+        tsv = temp(f"{ALLELE_FATES}.cna_mask.tsv.gz")
     params:
         awk = ALLELE_FATES_AWK,
         q = ALLELE_FATES_Q
@@ -1573,7 +1587,7 @@ rule allele_fates_snv_only:
     input:
         vcf = rules.cna_mask_vcf.output.vcf
     output:
-        tsv = f"{ALLELE_FATES}.snv_only.tsv.gz"
+        tsv = temp(f"{ALLELE_FATES}.snv_only.tsv.gz")
     params:
         awk = ALLELE_FATES_AWK,
         q = ALLELE_FATES_Q
@@ -1593,7 +1607,7 @@ rule allele_fates_snv_filter:
         vcf = rules.snv_filter.output.vcf,
         ledger = rules.snv_filter.output.ledger
     output:
-        tsv = f"{ALLELE_FATES}.snv_filter.tsv.gz"
+        tsv = temp(f"{ALLELE_FATES}.snv_filter.tsv.gz")
     params:
         awk = ALLELE_FATES_AWK,
         q = ALLELE_FATES_Q_SNV
@@ -1612,7 +1626,7 @@ rule allele_fates_read_filter:
         vcf = rules.read_filter.output.vcf,
         ledger = rules.read_filter.output.ledger
     output:
-        tsv = f"{ALLELE_FATES}.read_filter.tsv.gz"
+        tsv = temp(f"{ALLELE_FATES}.read_filter.tsv.gz")
     params:
         awk = ALLELE_FATES_AWK,
         q = ALLELE_FATES_Q_SNV
@@ -1633,7 +1647,7 @@ rule allele_fates_clonality:
         ledger = rules.phylo_input.output.ledger,
         report = rules.phylo_input.output.report
     output:
-        tsv = f"{ALLELE_FATES}.clonality.tsv.gz"
+        tsv = temp(f"{ALLELE_FATES}.clonality.tsv.gz")
     params:
         awk = ALLELE_FATES_AWK,
         q = ALLELE_FATES_Q_SNV,

@@ -90,8 +90,9 @@ ascat.output <- ascat.runAscat(
     write_segments = TRUE
 )
 qc <- ascat.metrics(ascat.bc, ascat.output)
-save(ascat.bc, ascat.output, qc, file = snakemake@output$rdata)
-invisible(file.remove(prep[file.exists(prep)]))
+save(ascat.output, qc, file = snakemake@output$rdata)
+pcfed <- list.files(out_dir, pattern = "\\.PCFed\\.txt$", full.names = TRUE)
+invisible(file.remove(c(prep[file.exists(prep)], pcfed)))
 
 ## ASCAT copy-number segments
 # One row per ASCAT segment (runAscat's integer allele-specific copy number) when the fit worked, with its state
