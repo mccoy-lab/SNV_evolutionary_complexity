@@ -208,7 +208,7 @@ Each donor's results are in `results/<donor>/`:
 | `snv_filter/<donor>.snv_filter_sites.tsv.gz` | The per-site statistics behind each filter |
 | `snv_filter/<donor>.snv_filter_summary.tsv` | Sites flagged by each filter |
 | `snv_filter/<donor>.sensitivity.tsv` | Per clone: truth sites, outcome counts, mean depth and sensitivity (see [Per-clone sensitivity](#per-clone-sensitivity)) |
-| `snv_filter/<donor>.snv_filter_plots.pdf` | One panel per filter: histogram of the statistic it thresholds, stacked by site fates |
+| `snv_filter/<donor>.snv_filter_plots.pdf` | One panel per filter |
 | `read_filter/<donor>.grch38.read_filter.vcf.gz` | The `snv_filter` PASS alleles, soft-masked by the read-level flags in `FILTER`; its PASS alleles are the input to clonality and the phylogenetic input |
 | `read_filter/<donor>.read_metrics.tsv.gz` | The per-allele mutant-read metrics behind each read-level flag |
 | `read_filter/<donor>.read_filter_summary.tsv` | Alleles flagged by each read-level flag |
