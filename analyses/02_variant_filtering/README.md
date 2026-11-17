@@ -128,10 +128,48 @@ Each step's table is also kept (`filter_stats/allele_fates/<donor>.<step>.tsv.gz
 | `vcfs.joint` / `vcfs.split` | Path templates for each donor's joint (multiallelic) and split VCFs from nf-scWGS-pp |
 | `bams` | Path template for one indexed BAM per VCF sample, used by `mosdepth` and `ASCAT` |
 | `output_dir` | Results directory (default `results`) |
-| `datasets.<name>.vcf_dir` / `bam_dir` | Fills `{vcf_dir}` and `{bam_dir}` in the path templates |
-| `datasets.<name>.donors.<donor>` | `sex` (M/F), optional `age`, `normals` (library: tissue), `exclude_libraries`, optional `ascat` overrides |
+| `manifest` | CSV with one row per donor (default `manifest.csv`; see [Donor manifest](#donor-manifest)) |
 | `rescue_sites` | Optional TSV of SNV alleles to add to the phylogenetic input, regardless of filtering outcomes (see [Site-wise override](#site-wise-override)) |
 
+
+#### Donor manifest
+
+Each row of the manifest is one donor. Lists within a cell are separated by `;`. Blank lines and lines starting with `#` are skipped, and extra columns (such as a note) are ignored.
+
+| Column | Description |
+|---|---|
+| `dataset` | Label for the donor's dataset |
+| `donor` | Donor name; must be unique |
+| `vcf_dir` / `bam_dir` | Fill `{vcf_dir}` and `{bam_dir}` in the path templates |
+| `sex` | `M` or `F` |
+| `age` | Optional, in years; passed to pGermlinePoly |
+| `normals` | Non-clonal libraries as `library:tissue`|
+| `exclude_libraries` | Libraries removed entirely by prior evidence |
+| `ascat_mode` | Optional per-donor override of `ascat.mode` (`matched` or `unmatched`) |
+| `ascat_normal` | Normal library or libraries for matched ASCAT; several can be pooled into one normal |
+
+```csv
+dataset,donor,vcf_dir,bam_dir,sex,age,normals,exclude_libraries,ascat_mode,ascat_normal
+studyA,sampleA,/path/to/vcf,/path/to/bams,M,54,A_buccal:buccal;A_buccal2:buccal,,matched,A_buccal;A_buccal2
+```
+
+With the default `vcfs` and `bams` templates, the row above expects this layout. `vcf_dir` and `bam_dir` are the parent directories that hold one subdirectory per donor:
+
+```text
+/path/to/vcf/                         # vcf_dir
+└── sampleA/
+    ├── sampleA.grch38.vcf.gz         
+    └── sampleA.grch38.split.vcf.gz   
+/path/to/bams/                        # bam_dir
+└── sampleA/
+    ├── A_C1.bam                      
+    ├── A_C1.bam.bai                  
+    ├── ...
+    ├── A_buccal2.bam                 
+    └── A_buccal2.bam.bai
+```
+
+Donors in the same dataset usually share `vcf_dir` and `bam_dir`, as in the shipped `manifest.csv`.
 
 ### Outputs
 

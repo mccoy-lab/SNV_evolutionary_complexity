@@ -50,7 +50,7 @@ rescue_sites: null
 #                     or a list whose allele counts are pooled into one normal)
 #   mode = unmatched: ASCAT tumour-only mode; germline hets predicted with ascat.predictGermlineGenotypes(platform)
 ascat:
-  mode: unmatched                 # default; override per donor with datasets.<dataset>.donors.<donor>.ascat.mode
+  mode: unmatched                 # default; override per donor with the manifest's ascat_mode
   platform: WGS_hg38_50X          # unmatched only; ASCAT's only WGS preset, tuned for >= 50x
   penalty: 70                     # ascat.aspcf segmentation penalty (ASCAT default for WGS)
   gamma: 1                        # 1 for sequencing data
@@ -129,106 +129,15 @@ read_filter:
 synthetic_germline:
   gq: 99                          # GQ of the synthetic germline genotype (0/0)
 
-# Dataset paths and libraries
+# Donor manifest: CSV with one row per donor (see manifest.csv and the README). Columns:
+#   dataset:           label for the donor's dataset
+#   donor:             donor name (unique across rows)
+#   vcf_dir / bam_dir: fill {vcf_dir} and {bam_dir} in the vcfs and bams templates
 #   sex:               M or F
 #   age:               optional, years; passed to pGermlinePoly's config
-#   normals:           non-clonal libraries, by tissue; never run through ASCAT as clones
-#   exclude_libraries: removed entirely by prior evidence
-#   ascat:             optional per-donor overrides of mode, and the normal(s) to use in matched mode
-datasets:
-  shortTL:
-    vcf_dir: /projects/somatic_evolution/data/schratz_et_al_tert/vcf/total
-    bam_dir: /projects/somatic_evolution/data/schratz_et_al_tert/bams
-    donors:
-      st0:
-        sex: F
-        age: 25
-        normals:
-          ST0_Tcell2_S2: bulk_tcell
-          ST0_WB_S1: bulk_blood
-          ST0_bulk_S1: bulk_blood
-        exclude_libraries: {}
-        ascat:
-          mode: unmatched
-          normal: [ST0_Tcell2_S2]
-      st1:
-        sex: M
-        age: 26
-        normals:
-          ST1_Tcell2_S4: bulk_tcell
-          ST1_WB_S3: bulk_blood
-          ST1_bulk_S21: bulk_blood
-        exclude_libraries: {}
-        ascat:
-          mode: unmatched
-          normal: [ST1_Tcell2_S4]
-      st2:
-        sex: M
-        age: 54
-        normals:
-          ST2_Tcell2_S6: bulk_tcell
-          ST2_WB_S5: bulk_blood
-          ST2_buccal2_S7: buccal
-          ST2_bulk_S33: bulk_blood
-          ST2_BS_S32: buccal
-        exclude_libraries: {}
-        ascat:
-          mode: unmatched
-          normal: [ST2_buccal2_S7, ST2_BS_S32]
-      st3:
-        sex: M
-        age: 60
-        normals:
-          ST3_Buccal1_S50: buccal
-          ST3_Buccal2_S91: buccal
-          ST3_Bulk1_S51: bulk_blood
-          ST3_Bulk2_S83: bulk_blood
-        exclude_libraries: {}
-        ascat:
-          mode: unmatched
-          normal: [ST3_Buccal1_S50, ST3_Buccal2_S91]
-      st4:
-        sex: M
-        age: 61
-        normals:
-          ST4_Tcell2_S9: bulk_tcell
-          ST4_WB_S8: bulk_blood
-          ST4_bulk: bulk_blood
-        exclude_libraries: {}
-        ascat:
-          mode: unmatched
-          normal: [ST4_Tcell2_S9]
-      st5:
-        sex: M
-        age: 67
-        normals:
-          ST5_Bulk1: bulk_blood
-          ST5_Bulk2: bulk_blood
-          ST5_Tcell1: bulk_tcell
-          ST5_Tcell2: bulk_tcell
-        exclude_libraries: {}
-        ascat:
-          mode: unmatched
-          normal: [ST5_Tcell1, ST5_Tcell2]
-  longTL:
-    vcf_dir: /projects/somatic_evolution/data/deboy_et_al_2023_pot1/vcfs
-    bam_dir: /projects/somatic_evolution/data/deboy_et_al_2023_pot1
-    donors:
-      pot1A:
-        sex: M
-        age: 66
-        normals:
-          POT1A_Bulk: bulk_blood
-        exclude_libraries: {}
-      pot1B:
-        sex: M
-        age: 48
-        normals:
-          POT1Ba_Bulk: bulk_blood
-        exclude_libraries: {}
-      pot1C:
-        sex: F
-        age: 72
-        normals:
-          POT1Cb_Bulk: bulk_blood
-        exclude_libraries: {}
+#   normals:           non-clonal libraries as library:tissue, separated by ';'; never run through ASCAT as clones
+#   exclude_libraries: libraries removed entirely by prior evidence, separated by ';'
+#   ascat_mode:        optional per-donor override of ascat.mode (matched or unmatched)
+#   ascat_normal:      normal(s) for matched mode, separated by ';' (several are pooled into one normal)
+# Blank lines and lines starting with '#' are skipped; extra columns (e.g. notes) are ignored.
+manifest: manifest.csv

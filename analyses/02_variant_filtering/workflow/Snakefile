@@ -28,16 +28,54 @@ shell.prefix("set -euo pipefail;")
 pathlib.Path("logs/").mkdir(parents=True, exist_ok=True)
 
 #--- FUNCTIONS ---#
-# donor -> vcf_dir and dataset, across all datasets (donor names must be unique)
-DONOR_VCF_DIR = {}
-DONOR_DATASET = {}
-for dataset_name, dataset in config["datasets"].items():
-    for donor in dataset["donors"]:
-        if donor in DONOR_VCF_DIR:
-            raise ValueError(f"Donor '{donor}' appears in more than one dataset")
-        DONOR_VCF_DIR[donor] = dataset["vcf_dir"]
-        DONOR_DATASET[donor] = dataset_name
-DONORS = list(DONOR_VCF_DIR)
+# Donor manifest (config manifest): one CSV row per donor 
+def load_manifest(path):
+    def split_list(value):
+        return [v.strip() for v in (value or "").split(";") if v.strip()]
+
+    required = {"dataset", "donor", "vcf_dir", "bam_dir", "sex"}
+    donors = {}
+    with open(path, newline="") as fh:
+        rows = csv.DictReader(line for line in fh if line.strip() and not line.lstrip().startswith("#"))
+        if missing := required - set(rows.fieldnames or []):
+            raise ValueError(f"manifest: {path} has no column {', '.join(sorted(missing))}")
+        for r in rows:
+            r = {k: (v or "").strip() for k, v in r.items() if k is not None}
+            where = f"manifest {path} row {rows.line_num}"
+            if empty := [c for c in sorted(required) if not r[c]]:
+                raise ValueError(f"{where}: {', '.join(empty)} must be set")
+            donor = r["donor"]
+            if donor in donors:
+                raise ValueError(f"{where}: donor '{donor}' appears more than once")
+            if r["sex"] not in ("M", "F"):
+                raise ValueError(f"{where}: sex must be M or F")
+            d = {k: r[k] for k in ("dataset", "vcf_dir", "bam_dir", "sex")}
+            if r.get("age"):
+                try:
+                    d["age"] = float(r["age"])
+                except ValueError:
+                    raise ValueError(f"{where}: age must be a number")
+            d["normals"] = {}
+            for entry in split_list(r.get("normals")):
+                library, _, tissue = entry.partition(":")
+                d["normals"][library.strip()] = tissue.strip() or None
+            d["exclude_libraries"] = dict.fromkeys(split_list(r.get("exclude_libraries")))
+            ascat = {}
+            if r.get("ascat_mode"):
+                ascat["mode"] = r["ascat_mode"]
+            if normal := split_list(r.get("ascat_normal")):
+                ascat["normal"] = normal
+            if ascat:
+                d["ascat"] = ascat
+            donors[donor] = d
+    if not donors:
+        raise ValueError(f"manifest: {path} lists no donors")
+    return donors
+
+if "datasets" in config:
+    raise ValueError("config datasets is replaced by the donor manifest CSV (config manifest); see the README")
+DONOR_CONFIG = load_manifest(config["manifest"])
+DONORS = list(DONOR_CONFIG)
 
 OUT = config["output_dir"]
 GATK_BUNDLE = "resources/gatk_bundle"
@@ -84,7 +122,7 @@ wildcard_constraints:
     chrom = "|".join(ASCAT_CHROMS)
 
 def joint_vcf(wildcards):
-    return config["vcfs"]["joint"].format(vcf_dir=DONOR_VCF_DIR[wildcards.donor], donor=wildcards.donor)
+    return config["vcfs"]["joint"].format(vcf_dir=donor_config(wildcards.donor)["vcf_dir"], donor=wildcards.donor)
 
 def vqsr_resource_files(wildcards):
     resources = config["vqsr"][wildcards.mode]["resources"].values()
@@ -98,10 +136,10 @@ def vqsr_resource_args(wildcards):
     return " ".join(args)
 
 def donor_config(donor):
-    return config["datasets"][DONOR_DATASET[donor]]["donors"][donor]
+    return DONOR_CONFIG[donor]
 
 def bam_path(donor, sample):
-    return os.path.abspath(config["bams"].format(bam_dir=config["datasets"][DONOR_DATASET[donor]]["bam_dir"], donor=donor, sample=sample))
+    return os.path.abspath(config["bams"].format(bam_dir=donor_config(donor)["bam_dir"], donor=donor, sample=sample))
 
 def bam_index(donor, sample):
     bam = bam_path(donor, sample)
@@ -243,7 +281,7 @@ rule site_mask_bed:
 # are never used. Contig lengths come from the first donor's joint VCF; all donors share the reference.
     input:
         accessible = rules.download_1kgp_strict_mask.output.bed,
-        vcf = config["vcfs"]["joint"].format(vcf_dir=DONOR_VCF_DIR[DONORS[0]], donor=DONORS[0]),
+        vcf = config["vcfs"]["joint"].format(vcf_dir=donor_config(DONORS[0])["vcf_dir"], donor=DONORS[0]),
         extra = config["site_masks"]["extra_beds"]
     output:
         bed = "results/site_mask.bed"
