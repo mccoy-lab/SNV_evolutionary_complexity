@@ -8,6 +8,24 @@ This directory contains a Snakemake pipeline that filters the joint-genotyped VC
 
 Every donor in `config.yaml` runs independently. The pipeline also records what each step removes, in `filter_stats/`: counts per step (filter counts, with an alluvial plot) and the step that removed each allele (allele fates).
 
+### Contents
+
+- [Somatic variant filtering pipeline](#somatic-variant-filtering-pipeline)
+  - [Contents](#contents)
+  - [Pipeline stages](#pipeline-stages)
+    - [SNV filters](#snv-filters)
+    - [Per-clone sensitivity](#per-clone-sensitivity)
+    - [Read-level flags](#read-level-flags)
+    - [Site-wise override](#site-wise-override)
+    - [Allele fates](#allele-fates)
+  - [Inputs](#inputs)
+    - [Donor manifest](#donor-manifest)
+  - [Outputs](#outputs)
+  - [Running](#running)
+  - [Conda environments](#conda-environments)
+  - [Scripts](#scripts)
+  - [Rule graph](#rule-graph)
+
 ### Pipeline stages
 
 1. **Setup.** Download the 1000 Genomes panel of normals (PON), the 1000G strict accessibility mask, the GATK hg38 VQSR bundle, the ASCAT hg38 references and the UCSC cytobands.
