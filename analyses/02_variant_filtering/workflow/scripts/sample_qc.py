@@ -1,15 +1,12 @@
 """Per-clone QC summary and a neighbour-joining tree, to spot outlier clones.
 
-One VCF per run (a pipeline stage): the read_filter VCF (all clones that passed coverage, before clonality; its PASS
-records are counted) or the phylogeny VCF (clonal clones only). Per clone:
+Input: the phylogenetic input VCF (phylo/<donor>.grch38.snv_pass.vcf.gz; PASS SNVs, clonal clones only). Per clone:
 
   SNVs        carriers (the snv_filter rule: alt reads >= carrier_min_alt and VAF >= vaf_present, doubled at
               hemizygous sites), split into private (the only carrier) and shared; missing genotypes; median depth
               and the mean VAF of private and of shared SNVs (autosomes; low-depth VAFs are too discrete for a median)
   nearest     the closest other clone on the tree distances; a clone sequenced twice, or two libraries from one
               colony, shows as a pair with a short distance and few private SNVs each
-  read level  read_filter stage only, with --read-metrics: over the clone's private alleles tested by the read filter
-              (any FILTER), the share removed, removed per flag, on one strand only, and the median mutant reads
   other steps coverage (mosdepth), snv_filter sensitivity (share of heterozygous germline truth SNVs the clone is
               called a carrier of), ASCAT fit and clonality (major component), joined by clone name; clones absent
               from the VCF keep these columns and are not scored
@@ -32,6 +29,7 @@ from cyvcf2 import VCF
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
 from matplotlib.backends.backend_pdf import PdfPages
 from Bio import Phylo
 from Bio.Phylo.TreeConstruction import DistanceMatrix, DistanceTreeConstructor
@@ -58,8 +56,6 @@ SCORED = [
     ("sensitivity", "Sensitivity (germline het truth SNVs)", False, 0.02),
     ("private_vaf_mean", "Mean VAF, private SNVs", False, 0.02),
     ("shared_vaf_mean", "Mean VAF, shared SNVs", False, 0.02),
-    ("rf_private_removed_frac", "Private alleles removed by read filter", False, 0.02),
-    ("rf_private_one_strand_frac", "Private alleles, mutant reads on one strand", False, 0.02),
     ("cov_mean_depth", "Mean depth (mosdepth)", False, 1.0),
     ("ascat_goodness_of_fit", "ASCAT goodness of fit", False, 1.0),
     ("ascat_purity", "ASCAT purity", False, 0.02),
@@ -110,20 +106,6 @@ def num(x):
         return float("nan")
 
 
-class Metrics:
-    """Streams the read metrics table (read_filter VCF order) alongside the VCF."""
-
-    def __init__(self, path):
-        self.fh = gzip.open(path, "rt")
-        self.cols = self.fh.readline().rstrip("\n").split("\t")
-
-    def next(self):
-        line = self.fh.readline()
-        if not line:
-            return None
-        return dict(zip(self.cols, line.rstrip("\n").split("\t")))
-
-
 def scan(args, P):
     vcf = VCF(args.vcf)
     samples = list(vcf.samples)
@@ -134,23 +116,11 @@ def scan(args, P):
     vaf_sum = {k: np.zeros(n) for k in ("private", "shared")}
     vaf_n = {k: np.zeros(n) for k in ("private", "shared")}
     tree_cols = []
-    rf = None
-    if args.read_metrics:
-        rf = {"tested": np.zeros(n), "removed": np.zeros(n), "one_strand": np.zeros(n), "flags": {}}
-        mut_reads = [[] for _ in range(n)]
-        M = Metrics(args.read_metrics)
     n_rec = 0
     for v in vcf:
-        is_pass = v.FILTER is None
-        if rf is None and not is_pass:
+        if v.FILTER is not None:
             continue
         n_rec += 1
-        row = None
-        if rf is not None:
-            # one metrics row per read_filter record (biallelic), in VCF order
-            row = M.next()
-            if row is None or (row["chrom"], int(row["pos"]), row["ref"], row["alt"]) != (v.CHROM, v.POS, v.REF, v.ALT[0]):
-                sys.exit(f"read metrics row does not match VCF record {v.CHROM}:{v.POS} {v.REF}>{v.ALT[0]}")
         ad = fmt_int(v, "AD", n)
         dp = fmt_int(v, "DP", n)[:, 0]
         gt = v.gt_types.copy()
@@ -168,23 +138,6 @@ def scan(args, P):
                 vaf = np.where(called, nv / nr, np.nan)
                 car = called & (nv >= P["carrier_min_alt"]) & (vaf >= P["vaf_present"] * scale)
             k = int(car.sum())
-            if row is not None and j == 0:
-                if k == 1:
-                    i = int(np.flatnonzero(car)[0])
-                    rf["tested"][i] += 1
-                    flt = row.get("filter", "PASS")
-                    if flt != "PASS":
-                        rf["removed"][i] += 1
-                        for f in flt.split(";"):
-                            rf["flags"].setdefault(f, np.zeros(n))[i] += 1
-                    fwd, rev = num(row.get("fwd")), num(row.get("rev"))
-                    if fwd + rev > 0 and min(fwd, rev) == 0:
-                        rf["one_strand"][i] += 1
-                    m = num(row.get("n_mut_reads"))
-                    if not math.isnan(m):
-                        mut_reads[i].append(m)
-            if not is_pass:
-                continue
             S["n_sites"] += 1
             S["n_called"] += called
             if j == 0:
@@ -199,8 +152,6 @@ def scan(args, P):
                 vaf_n[kind][car] += 1
             if k >= P["tree_min_carriers"]:
                 tree_cols.append(np.where(called, car.astype(np.int8), np.int8(-1)))
-    if rf is not None and M.next() is not None:
-        sys.exit("the read metrics table has more rows than the VCF has records")
     out = {s: {"in_vcf": "TRUE"} for s in samples}
     for i, s in enumerate(samples):
         o = out[s]
@@ -212,14 +163,6 @@ def scan(args, P):
         o["median_depth"] = hist_median(dp_hist[i])
         for kind in ("private", "shared"):
             o[f"{kind}_vaf_mean"] = vaf_sum[kind][i] / vaf_n[kind][i] if vaf_n[kind][i] else float("nan")
-        if rf is not None:
-            t = rf["tested"][i]
-            o["rf_private_tested"] = int(t)
-            o["rf_private_removed_frac"] = rf["removed"][i] / t if t else float("nan")
-            o["rf_private_one_strand_frac"] = rf["one_strand"][i] / t if t else float("nan")
-            o["rf_private_mut_reads_median"] = float(np.median(mut_reads[i])) if mut_reads[i] else float("nan")
-            for f, a in sorted(rf["flags"].items()):
-                o[f"rf_{f}_frac"] = a[i] / t if t else float("nan")
     G = np.column_stack(tree_cols).T if tree_cols else np.zeros((0, n), np.int8)
     print(f"{n_rec:,} records, {n} clones, {G.shape[0]:,} sites with >= {P['tree_min_carriers']} carriers for the tree",
           file=sys.stderr)
@@ -399,7 +342,7 @@ def plot(path, args, samples, out, centre, tree, n_sites):
             ax.set_yticks([])
             for sp in ("top", "right", "left"):
                 ax.spines[sp].set_visible(False)
-        ax.set_title(f"{args.donor} · {args.stage}: neighbour-joining tree\n"
+        ax.set_title(f"{args.donor} · phylogenetic input: neighbour-joining tree\n"
                      f"Hamming distance over {n_sites:,} SNVs with >= {args.P['tree_min_carriers']} carriers; "
                      f"orange: clones with |z| >= {cutoff:g} on any metric", fontsize=9, loc="left")
         fig.tight_layout()
@@ -451,6 +394,10 @@ def plot(path, args, samples, out, centre, tree, n_sites):
                 a.annotate(samples[i], (x[i], pv[i] + 1), fontsize=6, color=OUTLIER, xytext=(3, 2),
                            textcoords="offset points")
             a.set_yscale("log")
+            # plain numbers (1, 2, 5 x 10^k) instead of mathtext powers of ten
+            a.yaxis.set_major_locator(LogLocator(base=10, subs=(1, 2, 5)))
+            a.yaxis.set_major_formatter(FuncFormatter(lambda y, _: f"{y:,.0f}"))
+            a.yaxis.set_minor_formatter(NullFormatter())
             a.set_xlabel(label, fontsize=7)
             a.set_ylabel("Private SNVs + 1", fontsize=7)
             a.set_title(f"Private SNVs vs {label[0].lower() + label[1:]}", fontsize=8, loc="left")
@@ -459,7 +406,7 @@ def plot(path, args, samples, out, centre, tree, n_sites):
                 a.spines[sp].set_visible(False)
         for a in axes[k:]:
             a.axis("off")
-        fig.suptitle(f"{args.donor} · {args.stage}: per-clone metrics; dashed lines: median ± {cutoff:g} robust SD; "
+        fig.suptitle(f"{args.donor} · phylogenetic input: per-clone metrics; dashed lines: median ± {cutoff:g} robust SD; "
                      f"orange: |z| >= {cutoff:g}", fontsize=9, x=0.01, ha="left")
         fig.tight_layout()
         pdf.savefig(fig)
@@ -468,13 +415,11 @@ def plot(path, args, samples, out, centre, tree, n_sites):
 
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("--vcf", required=True)
+    a.add_argument("--vcf", required=True, help="phylogenetic input VCF")
     a.add_argument("--donor", required=True)
-    a.add_argument("--stage", required=True, help="label for titles (read_filter, phylo)")
     a.add_argument("--sex", required=True, choices=("M", "F"))
     a.add_argument("--params", required=True,
                    help="JSON: carrier_min_alt, vaf_present, z_cutoff, tree_min_carriers")
-    a.add_argument("--read-metrics", help="read_filter read metrics (TSV, gzipped), in the VCF's record order")
     a.add_argument("--coverage", help="coverage table (library_coverage.tsv)")
     a.add_argument("--ascat", help="ASCAT per-clone summary")
     a.add_argument("--clonality", help="clonality table")

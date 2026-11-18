@@ -151,7 +151,7 @@ Each step's table is also kept (`filter_stats/allele_fates/<donor>.<step>.tsv.gz
 
 #### Sample QC
 
-`sample_qc` summarises each clone and draws a neighbour-joining tree (Hamming distance) to spot outlier clones. It runs at two stages: `read_filter` (the read_filter VCF's PASS alleles, every clone that passed coverage, before clonality) and `phylo` (the phylogenetic input, clonal clones only). Nothing is removed; it only reports. Each scored metric gets a z-score within the donor's set of clones. 
+`sample_qc` summarises each clone and draws a neighbour-joining tree (Hamming distance) to spot outlier clones. It reads the phylogenetic input (`phylo/<donor>.grch38.snv_pass.vcf.gz`: PASS SNVs, clonal clones only). Nothing is removed; it only reports. Each scored metric gets a z-score within the donor's set of clones. 
 
 ### Inputs
 
@@ -228,9 +228,9 @@ Each donor's results are in `results/<donor>/`:
 | `filter_stats/<donor>.sample_fates.tsv` | One row per sample: its fate at sample removal, its clonality outcome (`clonal`, `non_clonal`, `too_few_sites`), and its genotypes at the CNA mask and at PASS sites |
 | `filter_stats/<donor>.filter_counts.pdf` | Alluvial plot of SNV alleles through the filtering steps |
 | `filter_stats/<donor>.allele_fates.tsv.gz` | Every input allele and the step that removed it, sorted and tabix-indexed |
-| `filter_stats/sample_qc/<donor>.<stage>.sample_qc.tsv` | Per clone, at the `read_filter` and `phylo` stages: SNV burden, missingness, depth, VAF, nearest clone, read-level artefact rates, coverage, sensitivity, ASCAT, and clonality |
-| `filter_stats/sample_qc/<donor>.<stage>.nj.nwk` | Neighbour-joining tree of the clones, rooted on `germline` |
-| `filter_stats/sample_qc/<donor>.<stage>.sample_qc.pdf` | The tree + sample QC metrics |
+| `filter_stats/sample_qc/<donor>.sample_qc.tsv` | Per clone, in the phylogenetic input: SNV burden, missingness, depth, VAF, nearest clone, coverage, sensitivity, ASCAT, and clonality |
+| `filter_stats/sample_qc/<donor>.nj.nwk` | Neighbour-joining tree of the clones, rooted on `germline` |
+| `filter_stats/sample_qc/<donor>.sample_qc.pdf` | The tree + sample QC metrics |
 | `vqsr/<donor>.{snp,indel}.tranches` | VQSR truth sensitivity, Ti/Tv and variant counts per tranche |
 | `pgermlinepoly/<donor>.pgermlinepoly_em.tsv` | pGermlinePoly EM estimates per chromosome |
 | `coverage/<donor>.library_coverage.tsv` | Per-clone median depth and pass/fail |

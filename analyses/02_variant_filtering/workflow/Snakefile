@@ -214,7 +214,7 @@ rule all:
         expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz", donor="st2"),
         expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.synthetic_germline.vcf.gz", donor="st2"),
         expand(f"{OUT}/{{donor}}/filter_stats/{{donor}}.allele_fates.tsv.gz", donor="st2"),
-        expand(f"{FILTER_STATS}/sample_qc/{{donor}}.{{stage}}.sample_qc.pdf", donor="st2", stage=("read_filter", "phylo"))
+        expand(f"{FILTER_STATS}/sample_qc/{{donor}}.sample_qc.pdf", donor="st2")
 
 ## -- setup -- ##
 
@@ -1470,43 +1470,36 @@ rule synthetic_germline:
         """
 
 ## -- Sample QC -- ##
-# Per-clone summary
-
-SAMPLE_QC_VCF = {"read_filter": rules.read_filter.output.vcf, "phylo": rules.phylo_input.output.vcf}
+# Per-clone summary of the phylogenetic input
 
 rule sample_qc:
     input:
-        vcf = lambda wc: SAMPLE_QC_VCF[wc.stage].format(donor=wc.donor),
-        tbi = lambda wc: SAMPLE_QC_VCF[wc.stage].format(donor=wc.donor) + ".tbi",
-        # read metrics are in the read_filter VCF's record order
-        read_metrics = lambda wc: [rules.read_filter.output.stats.format(donor=wc.donor)] if wc.stage == "read_filter" else [],
+        vcf = rules.phylo_input.output.vcf,
+        tbi = rules.phylo_input.output.tbi,
         coverage = rules.coverage_collect.output.table,
         sensitivity = rules.snv_filter.output.sensitivity,
         ascat = rules.ascat_collect.output.summary,
         clonality = rules.clonality.output.table
     output:
-        tsv = f"{FILTER_STATS}/sample_qc/{{donor}}.{{stage}}.sample_qc.tsv",
-        nwk = f"{FILTER_STATS}/sample_qc/{{donor}}.{{stage}}.nj.nwk",
-        pdf = f"{FILTER_STATS}/sample_qc/{{donor}}.{{stage}}.sample_qc.pdf"
-    wildcard_constraints:
-        stage = "read_filter|phylo"
+        tsv = f"{FILTER_STATS}/sample_qc/{{donor}}.sample_qc.tsv",
+        nwk = f"{FILTER_STATS}/sample_qc/{{donor}}.nj.nwk",
+        pdf = f"{FILTER_STATS}/sample_qc/{{donor}}.sample_qc.pdf"
     params:
         script = f"{workflow.basedir}/scripts/sample_qc.py",
         sex = lambda wc: donor_config(wc.donor)["sex"],
-        read_metrics = lambda wc, input: f"--read-metrics {input.read_metrics}" if input.read_metrics else "",
         settings = json.dumps({**{k: config["snv_filter"][k] for k in ("carrier_min_alt", "vaf_present")},
                                **config["sample_qc"]})
     resources:
         mem_mb = 8000,
         runtime = lambda wc, attempt: 60 * attempt
     log:
-        "logs/filter_stats/{donor}.sample_qc.{stage}.log"
+        "logs/filter_stats/{donor}.sample_qc.log"
     conda:
         "envs/sample_qc.yaml"
     shell:
         """
-        python {params.script} --vcf {input.vcf} --donor {wildcards.donor} --stage {wildcards.stage} \\
-            --sex {params.sex} --params '{params.settings}' {params.read_metrics} \\
+        python {params.script} --vcf {input.vcf} --donor {wildcards.donor} \\
+            --sex {params.sex} --params '{params.settings}' \\
             --coverage {input.coverage} --sensitivity {input.sensitivity} --ascat {input.ascat} \\
             --clonality {input.clonality} \\
             --out-tsv {output.tsv} --out-nwk {output.nwk} --out-pdf {output.pdf} 2> {log}
