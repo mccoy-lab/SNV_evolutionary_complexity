@@ -206,15 +206,14 @@ localrules:
 
 rule all:
     input:
-        # expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz", donor=DONORS)
-        expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz", donor="st2"),
-        expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.snv_filter_plots.pdf", donor="st2"),
-        expand(f"{OUT}/{{donor}}/read_filter/{{donor}}.read_filter_plots.pdf", donor="st2"),
-        expand(f"{OUT}/{{donor}}/filter_stats/{{donor}}.filter_counts.pdf", donor="st2"),
-        expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz", donor="st2"),
-        expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.synthetic_germline.vcf.gz", donor="st2"),
-        expand(f"{OUT}/{{donor}}/filter_stats/{{donor}}.allele_fates.tsv.gz", donor="st2"),
-        expand(f"{FILTER_STATS}/sample_qc/{{donor}}.sample_qc.pdf", donor="st2")
+        expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.grch38.snv_filter.vcf.gz", donor=DONORS),
+        expand(f"{OUT}/{{donor}}/snv_filter/{{donor}}.snv_filter_plots.pdf", donor=DONORS),
+        expand(f"{OUT}/{{donor}}/read_filter/{{donor}}.read_filter_plots.pdf", donor=DONORS),
+        expand(f"{OUT}/{{donor}}/filter_stats/{{donor}}.filter_counts.pdf", donor=DONORS),
+        expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz", donor=DONORS),
+        expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.synthetic_germline.vcf.gz", donor=DONORS),
+        expand(f"{OUT}/{{donor}}/filter_stats/{{donor}}.allele_fates.tsv.gz", donor=DONORS),
+        expand(f"{FILTER_STATS}/sample_qc/{{donor}}.sample_qc.pdf", donor=DONORS)
 
 ## -- setup -- ##
 
