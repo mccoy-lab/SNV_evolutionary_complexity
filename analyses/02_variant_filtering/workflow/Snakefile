@@ -1197,7 +1197,7 @@ rule snv_filter_plot:
         # the script parses a flat JSON of numbers, so the list-valued sensitivity settings are left out
         settings = json.dumps({k: v for k, v in config["snv_filter"].items() if not isinstance(v, list)})
     resources:
-        mem_mb = 16000
+        mem_mb = 32000
     log:
         "logs/snv_filter/{donor}.plot.log"
     conda:
