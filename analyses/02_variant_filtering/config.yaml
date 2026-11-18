@@ -131,6 +131,11 @@ read_filter:
 synthetic_germline:
   gq: 99                          # GQ of the synthetic germline genotype (0/0)
 
+# Per-clone QC summary
+sample_qc:
+  z_cutoff: 3.5                   # flag a clone on a metric when it z-score is at least this in absolute value
+  tree_min_carriers: 2            # SNVs with at least this many carrier clones are used for the tree distances
+
 # Donor manifest: CSV with one row per donor (see manifest.csv and the README). Columns:
 #   dataset:           label for the donor's dataset
 #   donor:             donor name (unique across rows)

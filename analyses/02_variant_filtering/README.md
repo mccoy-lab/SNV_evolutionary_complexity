@@ -18,6 +18,7 @@ Every donor in `config.yaml` runs independently. The pipeline also records what 
     - [Read-level flags](#read-level-flags)
     - [Site-wise override](#site-wise-override)
     - [Allele fates](#allele-fates)
+    - [Sample QC](#sample-qc)
   - [Inputs](#inputs)
     - [Donor manifest](#donor-manifest)
   - [Outputs](#outputs)
@@ -148,6 +149,10 @@ tabix -h results/<donor>/filter_stats/<donor>.allele_fates.tsv.gz chr1:12345-123
 
 Each step's table is also kept (`filter_stats/allele_fates/<donor>.<step>.tsv.gz`).
 
+#### Sample QC
+
+`sample_qc` summarises each clone and draws a neighbour-joining tree (Hamming distance) to spot outlier clones. It runs at two stages: `read_filter` (the read_filter VCF's PASS alleles, every clone that passed coverage, before clonality) and `phylo` (the phylogenetic input, clonal clones only). Nothing is removed; it only reports. Each scored metric gets a z-score within the donor's set of clones. 
+
 ### Inputs
 
 | Config key | Description |
@@ -223,6 +228,9 @@ Each donor's results are in `results/<donor>/`:
 | `filter_stats/<donor>.sample_fates.tsv` | One row per sample: its fate at sample removal, its clonality outcome (`clonal`, `non_clonal`, `too_few_sites`), and its genotypes at the CNA mask and at PASS sites |
 | `filter_stats/<donor>.filter_counts.pdf` | Alluvial plot of SNV alleles through the filtering steps |
 | `filter_stats/<donor>.allele_fates.tsv.gz` | Every input allele and the step that removed it, sorted and tabix-indexed |
+| `filter_stats/sample_qc/<donor>.<stage>.sample_qc.tsv` | Per clone, at the `read_filter` and `phylo` stages: SNV burden, missingness, depth, VAF, nearest clone, read-level artefact rates, coverage, sensitivity, ASCAT, and clonality |
+| `filter_stats/sample_qc/<donor>.<stage>.nj.nwk` | Neighbour-joining tree of the clones, rooted on `germline` |
+| `filter_stats/sample_qc/<donor>.<stage>.sample_qc.pdf` | The tree + sample QC metrics |
 | `vqsr/<donor>.{snp,indel}.tranches` | VQSR truth sensitivity, Ti/Tv and variant counts per tranche |
 | `pgermlinepoly/<donor>.pgermlinepoly_em.tsv` | pGermlinePoly EM estimates per chromosome |
 | `coverage/<donor>.library_coverage.tsv` | Per-clone median depth and pass/fail |
@@ -267,6 +275,7 @@ Each rule uses its own env from `workflow/envs/`, built automatically with `--us
 | `ascat.yaml` | `alleleCounter` + `ASCAT` |
 | `pgermlinepoly.yaml` | `pGermlinePoly` (pip install from a pinned git commit) and the SNV filter |
 | `read_filter.yaml` | The read-level filter (`pysam`, `cyvcf2`) |
+| `sample_qc.yaml` | The per-clone QC summary and NJ tree (`cyvcf2`, `matplotlib`, `biopython`) |
 | `plot.yaml` | the alluvial plot and the clonality mixture model (`ggplot2`, `ggalluvial`, `cowplot`, `colorspace`) |
 
 ### Scripts
@@ -288,6 +297,7 @@ Each rule uses its own env from `workflow/envs/`, built automatically with `--us
 | `clonality.R` | Sequoia's binomial mixture model per clone, to remove non-clonal clones |
 | `phylo_input.py` | Rebuilds each PASS SNV site from its original multiallelic record, for CellPhy and SCM |
 | `synthetic_germline.py` | Adds a synthetic `0/0` germline sample to the phylogenetic input, to root the tree |
+| `sample_qc.py` | Per-clone QC summary with robust z-scores and a quick neighbour-joining tree, to spot outlier clones |
 
 ### Rule graph
 
