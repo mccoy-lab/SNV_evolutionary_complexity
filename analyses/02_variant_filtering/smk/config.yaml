@@ -3,7 +3,7 @@ vcfs:
   split:  "{vcf_dir}/{donor}/{donor}.grch38.split.vcf.gz"   # multiallelic records are split to multiple biallelic records
   joint:  "{vcf_dir}/{donor}/{donor}.grch38.vcf.gz"         # multiallelic records
 
-# One indexed BAM per VCF sample (index at <bam>.bai or <bam minus .bam>.bai)
+# One BAM per VCF sample
 bams: "{bam_dir}/{donor}/{sample}.bam"
 
 output_dir: results

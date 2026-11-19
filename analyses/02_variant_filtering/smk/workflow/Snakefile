@@ -148,6 +148,11 @@ def bam_index(donor, sample):
             return bai
     return bam + ".bai"
 
+def sorted_bam(donor, sample):
+    # coordinate-sorted BAM and index of one library, from bam_sort_check
+    bam = f"{OUT}/{donor}/bams/{sample}.bam"
+    return [bam, bam + ".bai"]
+
 def ascat_settings(donor):
     # global ascat settings with the donor's mode/normal overrides. Matched mode needs ascat.normal set to one or
     # more of the donor's normals; several are pooled into one normal named <donor>_pooled_normal.
@@ -471,8 +476,8 @@ rule library_coverage:
 # mosdepth over the accessible autosomal bases only. Mosdepth's default flag filter drops unmapped, secondary, QC-fail
 # and duplicate reads, and overlapping mates are counted once.
     input:
-        bam = lambda wc: bam_path(wc.donor, wc.sample),
-        bai = lambda wc: bam_index(wc.donor, wc.sample),
+        bam = lambda wc: sorted_bam(wc.donor, wc.sample)[0],
+        bai = lambda wc: sorted_bam(wc.donor, wc.sample)[1],
         bed = rules.coverage_accessible.output.bed
     output:
         dist = f"{OUT}/{{donor}}/coverage/{{sample}}/{{sample}}.mosdepth.region.dist.txt",
@@ -645,31 +650,59 @@ checkpoint ascat_samples:
         echo "$(wc -l < {output.clones}) clones" >&2
         """
 
-rule bam_index:
+rule bam_sort_check:
+# Coordinate-sorted, indexed BAM of one library. A BAM whose @HD SO tag is coordinate is linked as is, with its
+# existing index or a new one; any other BAM, or one whose index fails because its reads are out of order, is sorted
+# into a temporary copy. The source BAM directory is never written to.
     input:
-        bam = "/{bam}.bam"
+        bam = lambda wc: bam_path(wc.donor, wc.sample)
     output:
-        bai = "/{bam}.bam.bai"
-    wildcard_constraints:
-        bam = ".+"
+        bam = temp(sorted_bam("{donor}", "{sample}")[0]),
+        bai = temp(sorted_bam("{donor}", "{sample}")[1])
+    params:
+        bai = lambda wc: bam_index(wc.donor, wc.sample)
     threads: 4
     resources:
-        mem_mb = 4000,
-        runtime = lambda wc, attempt: 60 * attempt
+        mem_mb = 8000,
+        runtime = lambda wc, attempt: 240 * attempt
     log:
-        "logs/bam_index/{bam}.log"
+        "logs/bam_sort_check/{donor}.{sample}.log"
     conda:
         "envs/ascat.yaml"
     shell:
         """
-        samtools index -@ {threads} {input.bam} 2> {log}
+        exec 2> {log}
+        so=$(samtools view -H {input.bam} | awk -F '\\t' '$1 == "@HD" {{ for (i = 2; i <= NF; i++) if ($i ~ /^SO:/) print substr($i, 4) }}')
+
+        sorted=false
+        if [ "$so" = coordinate ]; then
+            ln -sf "$(readlink -f {input.bam})" {output.bam}
+            if [ -s {params.bai} ]; then
+                echo "OK: {wildcards.sample} is coordinate-sorted and indexed" >&2
+                ln -sf "$(readlink -f {params.bai})" {output.bai}
+                sorted=true
+            elif samtools index -@ {threads} -b {output.bam} {output.bai}; then
+                echo "OK: {wildcards.sample} is coordinate-sorted; indexed" >&2
+                sorted=true
+            else
+                echo "SORTING: {wildcards.sample} has SO:coordinate but its reads are out of order" >&2
+                rm -f {output.bam} {output.bai}
+            fi
+        else
+            echo "SORTING: {wildcards.sample} has SO tag '$so', not coordinate" >&2
+        fi
+
+        if [ "$sorted" = false ]; then
+            samtools sort -@ {threads} -m 1500M -T {output.bam}.tmp -o {output.bam} {input.bam}
+            samtools index -@ {threads} -b {output.bam} {output.bai}
+        fi
         """
 
 rule ascat_allele_counts:
 # alleleCounter at the masked loci, one file per chromosome, named as ascat.prepareHTS expects
     input:
-        bam = lambda wc: bam_path(wc.donor, wc.sample),
-        bai = lambda wc: bam_index(wc.donor, wc.sample),
+        bam = lambda wc: sorted_bam(wc.donor, wc.sample)[0],
+        bai = lambda wc: sorted_bam(wc.donor, wc.sample)[1],
         loci = rules.ascat_loci.output.loci
     output:
         counts = temp(expand(f"{OUT}/{{donor}}/ascat/allele_counts/{{sample}}_alleleFrequencies_chr{{chrom}}.txt",
@@ -1211,9 +1244,9 @@ rule snv_filter_plot:
 # ASMD/CLPM flags).
 
 def clone_bams(wildcards):
-    # BAM and index of every clone that passed the coverage filter (the samples of the snv_filter VCF)
+    # sort-checked BAM and index of every clone that passed the coverage filter (the samples of the snv_filter VCF)
     clones = open(checkpoints.coverage_collect.get(donor=wildcards.donor).output.passed).read().split()
-    return {s: [bam_path(wildcards.donor, s), bam_index(wildcards.donor, s)] for s in clones}
+    return {s: sorted_bam(wildcards.donor, s) for s in clones}
 
 def read_metrics_chunks(wildcards):
     # per-chromosome read metrics, in VCF order (as snv_filter_chunks)

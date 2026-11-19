@@ -158,7 +158,7 @@ Each step's table is also kept (`filter_stats/allele_fates/<donor>.<step>.tsv.gz
 | Config key | Description |
 |---|---|
 | `vcfs.joint` / `vcfs.split` | Path templates for each donor's joint (multiallelic) and split VCFs from nf-scWGS-pp |
-| `bams` | Path template for one indexed BAM per VCF sample, used by `mosdepth` and `ASCAT` |
+| `bams` | Path template for one BAM per VCF sample, used by `mosdepth`, `ASCAT` and the read-level filter |
 | `output_dir` | Results directory (default `results`) |
 | `manifest` | CSV with one row per donor (default `manifest.csv`; see [Donor manifest](#donor-manifest)) |
 | `rescue_sites` | Optional TSV of SNV alleles to add to the phylogenetic input, regardless of filtering outcomes (see [Site-wise override](#site-wise-override)) |
@@ -322,7 +322,7 @@ flowchart TB
 
     site_mask_bed --> coverage_accessible
     site_filter --> ascat_samples{{ascat_samples}}
-    bam_index --> library_coverage
+    bam_sort_check[[bam_sort_check]] --> library_coverage
     coverage_accessible --> library_coverage[[library_coverage]]
     ascat_samples --> library_coverage
     library_coverage --> coverage_collect{{coverage_collect}}
@@ -332,7 +332,7 @@ flowchart TB
     download_ascat_refs --> ascat_loci
     site_mask_bed --> ascat_loci
     ascat_loci --> ascat_allele_counts[[ascat_allele_counts]]
-    bam_index --> ascat_allele_counts
+    bam_sort_check --> ascat_allele_counts
     ascat_allele_counts --> ascat_pooled_normal
     ascat_allele_counts --> ascat[[ascat]]
     ascat_pooled_normal --> ascat
@@ -380,6 +380,7 @@ flowchart TB
 
     snv_filter --> read_metrics[[read_metrics]]
     coverage_collect --> read_metrics
+    bam_sort_check --> read_metrics
     read_metrics --> read_filter
     snv_filter --> read_filter
     read_filter --> read_filter_plot
