@@ -111,7 +111,7 @@ clonality:
   min_alt: 4                      # alt reads for a site to enter a clone's mixture (also the truncation point)
   min_sites: 5                    # clones with this many sites or fewer are not fit and not kept
   max_components: 3               # components (k) fit; k is chosen by BIC
-  min_vaf: 0.33                   # major-component VAF a clone must exceed to be clonal
+  min_vaf: 0.40                   # major-component VAF a clone must exceed to be clonal
   seed: 1                         # k-means starting values are random; seeded per clone
 
 # Read-level filter of the snv_filter PASS alleles (rules read_metrics, read_filter)
