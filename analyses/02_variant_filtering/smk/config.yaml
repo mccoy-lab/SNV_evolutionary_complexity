@@ -1,0 +1,150 @@
+# Both VCFs published by nf-scWGS-pp for each donor
+vcfs:
+  split:  "{vcf_dir}/{donor}/{donor}.grch38.split.vcf.gz"   # multiallelic records are split to multiple biallelic records
+  joint:  "{vcf_dir}/{donor}/{donor}.grch38.vcf.gz"         # multiallelic records
+
+# One indexed BAM per VCF sample (index at <bam>.bai or <bam minus .bam>.bai)
+bams: "{bam_dir}/{donor}/{sample}.bam"
+
+output_dir: results
+
+# Downloaded resources
+resources:
+  strict_mask_url: "https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/working/20160622_genome_mask_GRCh38/StrictMask/20160622.allChr.mask.bed"   # BED of accessible bases; everything else is masked
+  tgp_pon_url: "https://storage.googleapis.com/gatk-best-practices/somatic-hg38"
+  gatk_bundle_url: "https://storage.googleapis.com/gcp-public-data--broad-references/hg38/v0"
+  ascat_refs_url: "https://zenodo.org/records/14008443/files"   # ASCAT v3 hg38 WGS loci, alleles, GC and RT files
+  cytoband_url: "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/cytoBand.txt.gz"   # centromeres, for chromosome arms
+
+# VQSR on the joint (multiallelic) VCF, one model per donor; non-PASS records are removed.
+# Resource files are downloaded from gatk_bundle_url into resources/gatk_bundle/.
+vqsr:
+  snp:
+    annotations: [QD, MQ, MQRankSum, ReadPosRankSum, FS, SOR, DP]   # no InbreedingCoeff: clones are one individual
+    max_gaussians: 6
+    filter_level: 99.7
+    resources:
+      hapmap:   {file: hapmap_3.3.hg38.vcf.gz,                         index: hapmap_3.3.hg38.vcf.gz.tbi,                         known: false, training: true,  truth: true,  prior: 15}
+      omni:     {file: 1000G_omni2.5.hg38.vcf.gz,                      index: 1000G_omni2.5.hg38.vcf.gz.tbi,                      known: false, training: true,  truth: true,  prior: 12}
+      1000G:    {file: 1000G_phase1.snps.high_confidence.hg38.vcf.gz,  index: 1000G_phase1.snps.high_confidence.hg38.vcf.gz.tbi,  known: false, training: true,  truth: false, prior: 10}
+      dbsnp:    {file: Homo_sapiens_assembly38.dbsnp138.vcf,           index: Homo_sapiens_assembly38.dbsnp138.vcf.idx,           known: true,  training: false, truth: false, prior: 7}
+  indel:
+    annotations: [QD, MQRankSum, ReadPosRankSum, FS, SOR, DP]
+    max_gaussians: 4
+    filter_level: 99.0
+    resources:
+      mills:    {file: Mills_and_1000G_gold_standard.indels.hg38.vcf.gz,                      index: Mills_and_1000G_gold_standard.indels.hg38.vcf.gz.tbi,                      known: false, training: true,  truth: true,  prior: 12}
+      axiomPoly: {file: Axiom_Exome_Plus.genotypes.all_populations.poly.hg38.vcf.gz,         index: Axiom_Exome_Plus.genotypes.all_populations.poly.hg38.vcf.gz.tbi,         known: false, training: true,  truth: false, prior: 10}
+      dbsnp:    {file: Homo_sapiens_assembly38.dbsnp138.vcf,                                  index: Homo_sapiens_assembly38.dbsnp138.vcf.idx,                                  known: true,  training: false, truth: false, prior: 2}
+  tranches: [100.0, 99.95, 99.9, 99.8, 99.7, 99.6, 99.5, 99.0, 90.0]
+
+# Records starting outside the 1000G strict mask, or in these extra BEDs (regions to exclude, not keep), are removed
+site_masks:
+  extra_beds: []
+
+# Site-wise override: SNV alleles known to be somatic, added to the phylogenetic input.
+rescue_sites: "resources/override.tsv"
+
+# ASCAT parameters
+#   mode = matched:   logR/BAF relative to normal BAMs from the same donor (set per donor with ascat.normal: one library,
+#                     or a list whose allele counts are pooled into one normal)
+#   mode = unmatched: ASCAT tumour-only mode; germline hets predicted with ascat.predictGermlineGenotypes(platform)
+ascat:
+  mode: unmatched                 # default; override per donor with the manifest's ascat_mode
+  platform: WGS_hg38_50X          # unmatched only; ASCAT's only WGS preset, tuned for >= 50x
+  penalty: 70                     # ascat.aspcf segmentation penalty (ASCAT default for WGS)
+  gamma: 1                        # 1 for sequencing data
+  min_purity: 0.8                 # clones are single-cell derived, so purity should be ~1
+  max_purity: 1.05
+  min_ploidy: 1.5
+  max_ploidy: 4.0
+  min_counts: 10                  # matched only: minimum normal depth at a locus
+  min_base_qual: 20
+  min_map_qual: 35
+  seed: 1
+
+# Library coverage filter. Depth is measured over autosomal bases outside the site mask; ASCAT run on clones that pass
+coverage:
+  min_mapq: 20                    # reads below this MAPQ are not counted
+  min_median_depth: 8             # median depth required to be kept for ASCAT+
+
+# Arm-level CNA mask. From ASCAT's fitted copy number, per clone and chromosome arm:
+cna_mask:
+  min_arm_frac: 0.8               # altered share of the arm's segmented span to count as 'large CNA'
+  min_segmented_frac: 0.5         # an arm is assessable when segments cover at least this share of its length
+
+pgermlinepoly:
+  modes: [em, lrt, mutect2, betabinomial]
+  # INFO annotations for the EM prior (string, or {field, transform: log10|sqrt, is_af: true|false}). 
+  annotations:
+    - field: DP
+      transform: log10
+  eps: 0.001                      # read-level allele error rate
+  delta: 0.0001                   # EM convergence threshold (absolute change in log-likelihood)
+  max_iter: 50                    # EM iteration cap
+  algo: L-BFGS-B                  # M-step optimizer: L-BFGS-B, Powell or Nelder-Mead
+  reorient: true                  # model the minor allele where pooled alt frequency > 0.5
+  anno_std: false                 # standardize annotation columns before fitting
+  threads: 4
+
+snv_filter:
+  min_depth: 10                   # [Sequoia min_cov]: mean depth over clones not CNA-masked (no reads = 0) must be above this (depth)
+  max_depth: 500                  # [Sequoia max_cov]: mean depth over clones not CNA-masked (no reads = 0) must be below this (depth)
+  germline_log10q: -5             # [Sequoia germline_cutoff]: pooled binomial test vs VAF 0.5 (0.95 male X/Y), BH; flag germline when log10(q) >= this (germline)
+  pgp_germline: 0.95              # [pGermlinePoly]: threshold on the posterior probability of germline polymorphism to flag as probable germline (pgp_germline)
+  max_rho: 0.1                    # [Sequoia snv_rho]: flag beta-binomial rhobeta at or below this at sites with alt reads in >= 2 clones (bb_artifact)
+  carrier_min_alt: 2              # [Sequoia min_variant_reads_shared]: minimum alt reads for a clone to count as a carrier (uninformative, low_gq, alt_in_noncarriers)
+  vaf_present: 0.3                # [Sequoia vaf_present]: minimum VAF for a clone to count as a carrier
+  vaf_absent: 0.1                 # [Sequoia vaf_absent]: VAF below which a clone counts as a non-carrier (alt_in_noncarriers)
+  low_vaf_min_alt: 3              # [Sequoia low_vaf_in_pos_samples define_pos]: clones with at least this many alt reads are pooled for the low-VAF test (low_vaf)
+  low_vaf_p: 0.001                # [Sequoia low_vaf_in_pos_samples]: pooled VAF tested vs 0.5 (0.95 hemizygous); flag when the raw p is at or below this (low_vaf)
+  noncarrier_error: 0.01          # [Amalgam high_alt_in_ref]: expected alt-read rate in non-carriers; Poisson mean = this x their total depth (alt_in_noncarriers)
+  noncarrier_q: 0.05              # [Amalgam high_alt_in_ref]: flag excess alt reads in non-carriers when the BH q is below this (alt_in_noncarriers)
+  max_missing: 0.2                # [Amalgam missing_data]: flag sites where this share or more of clones is missing, CNA-masked clones included (missing)
+  min_informative: 3              # [this pipeline]: flag sites with fewer non-missing clones than this (min_informative)
+  min_gq: 30                      # [Amalgam lowGQ]: flag when median GQ over clones with reads, or over carriers, is below this (low_gq)
+  sensitivity_vaf: [0.4, 0.6]     # truth sites are autosomal SNVs with a pooled VAF (non-missing clones) in this range
+  sensitivity_filters: [depth, missing, min_informative, low_gq]   # [this pipeline]: site-level filters a truth site must pass (any of these four)
+
+# Clonality: Sequoia's binomial mixture model (--mixmodel)
+clonality:
+  min_alt: 4                      # alt reads for a site to enter a clone's mixture (also the truncation point)
+  min_sites: 5                    # clones with this many sites or fewer are not fit and not kept
+  max_components: 3               # components (k) fit; k is chosen by BIC
+  min_vaf: 0.40                   # major-component VAF a clone must exceed to be clonal
+  seed: 1                         # k-means starting values are random; seeded per clone
+
+# Read-level filter of the snv_filter PASS alleles (rules read_metrics, read_filter)
+read_filter:
+  min_read_mapq: 30               # reads counted: MAPQ >= this (Sequoia: cgpVAF -mq 30)
+  min_base_qual: 25               # reads counted: base quality at the site >= this (Sequoia: cgpVAF -bq 25)
+  min_mut_reads: 5                # few_mut_reads: fewer mutant reads than this
+  max_as_deficit: 11              # asmd: median (read length - AS) of mutant reads above this (ASMD >= 140 at 151 bp)
+  max_clip_median: 0              # clpm: median soft-clipped bases of mutant reads above this
+  min_mut_mapq: null              # mut_mapq: median MAPQ of mutant reads below this (reads below min_read_mapq are already not counted)
+  min_pos_median: null            # read_end: median distance of the mutant base from the nearer read end below this (e.g. 10)
+  min_bq25_frac: null             # low_bq: share of mutant bases with base quality >= 25 below this (moot while min_base_qual >= 25)
+  strand_min_reads: 5             # strand: tested at alleles with at least this many mutant reads
+  strand_min_frac: 0.1            # strand: minor-strand share of mutant reads below this
+
+# Synthetic germline 
+synthetic_germline:
+  gq: 99                          # GQ of the synthetic germline genotype (0/0)
+
+# Per-clone QC summary
+sample_qc:
+  z_cutoff: 3.5                   # flag a clone on a metric when it z-score is at least this in absolute value
+  tree_min_carriers: 2            # SNVs with at least this many carrier clones are used for the tree distances
+
+# Donor manifest: CSV with one row per donor (see manifest.csv and the README). Columns:
+#   dataset:           label for the donor's dataset
+#   donor:             donor name (unique across rows)
+#   vcf_dir / bam_dir: fill {vcf_dir} and {bam_dir} in the vcfs and bams templates
+#   sex:               M or F
+#   age:               optional, years; passed to pGermlinePoly's config
+#   normals:           non-clonal libraries as library:tissue, separated by ';'; never run through ASCAT as clones
+#   exclude_libraries: libraries removed entirely by prior evidence, separated by ';'
+#   ascat_mode:        optional per-donor override of ascat.mode (matched or unmatched)
+#   ascat_normal:      normal(s) for matched mode, separated by ';' (several are pooled into one normal)
+# Blank lines and lines starting with '#' are skipped; extra columns (e.g. notes) are ignored.
+manifest: manifest.csv

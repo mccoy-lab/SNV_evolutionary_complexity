@@ -1,0 +1,11 @@
+name: vf_pgermlinepoly
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.12
+  - pip
+  - c-compiler
+  - bcftools
+  - pip:
+    - git+https://github.com/aabiddanda/pGermlinePoly.git@279f55cebd2ba8f22ffce6cd01da8aa80fef8f86

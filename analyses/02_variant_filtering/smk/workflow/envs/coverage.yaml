@@ -1,0 +1,9 @@
+name: vf_coverage
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - mosdepth
+  - bedtools
+  - bcftools
+  - python

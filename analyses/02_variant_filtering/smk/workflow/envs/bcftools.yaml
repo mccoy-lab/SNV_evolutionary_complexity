@@ -1,0 +1,6 @@
+name: vf_bcftools
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - bcftools
