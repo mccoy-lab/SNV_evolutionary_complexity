@@ -19,6 +19,7 @@ Every donor in `config.yaml` runs independently. The pipeline also records what 
     - [Site-wise override](#site-wise-override)
     - [Allele fates](#allele-fates)
     - [Sample QC](#sample-qc)
+    - [Filter summary](#filter-summary)
   - [Inputs](#inputs)
     - [Donor manifest](#donor-manifest)
   - [Outputs](#outputs)
@@ -159,6 +160,19 @@ Each step's table is also kept (`filter_stats/allele_fates/<donor>.<step>.tsv.gz
 
 `rule: sample_qc` summarises each clone and draws a neighbour-joining tree (Hamming distance) to spot outlier clones. It reads the phylogenetic input (`phylo/<donor>.grch38.snv_pass.vcf.gz`: PASS SNVs, clonal clones only). Nothing is removed; it only reports. Each scored metric gets a z-score within the donor's set of clones. 
 
+#### Filter summary
+
+`rule: filter_summary` puts every donor's filtering outcomes in one place, after all donors have finished. Donors are grouped by the manifest's `dataset`, and each dataset also gets a total row (donor `all`). The outputs are in `results/filter_summary/`:
+
+| File | Contents |
+|---|---|
+| `filter_steps.tsv` | Per donor and step: SNV alleles entering, removed (in all and by reason) and retained, as counts and as a share of the alleles entering the step |
+| `flag_summary.tsv` | Per donor, for each `rule: snv_filter` and `rule: read_filter` flag: alleles flagged, and flagged by that flag only, as counts and as a share of the alleles the filter tested (flags overlap) |
+| `read_filter_thresholds.tsv` | Per donor: `config['read_filter']['min_mut_reads']` as applied, and its calibration when set to `auto` |
+| `clone_fates.tsv` | Per sample: removed before filtering (`normal`, `excluded`, `coverage`), or kept and then `clonal`, `non_clonal` or `too_few_sites` |
+| `clone_qc.tsv` | Per clone: the `rule: sample_qc` table of every donor (without z-scores) |
+| `filter_summary.pdf` | One page each: removal at each step (% of its input), the flags (% tested), sample fates, the read-filter thresholds and their expected sensitivity, and per-clone burden and QC by donor |
+
 ### Inputs
 
 | Config key | Description |
@@ -243,6 +257,8 @@ Each donor's results are in `results/<donor>/`:
 | `coverage/<donor>.library_coverage.tsv` | Per-clone median depth and pass/fail |
 | `ascat/<clone>/`, `cnv/` | ASCAT plots (raw/corrected logR and BAF, segmentation, profile, sunrise), segments, metrics, the fit (`.RData`: `ascat.output`, `qc`), and per-arm CNA calls and mask |
 
+Across donors, `results/filter_summary/` has the [filter summary](#filter-summary).
+
 Logs are in `logs/<step>/`.
 
 ### Running
@@ -283,6 +299,7 @@ Each rule uses its own env from `workflow/envs/`, built automatically with `--us
 | `pgermlinepoly.yaml` | `pGermlinePoly` (pip install from a pinned git commit) and the SNV filter |
 | `read_filter.yaml` | The read-level filter (`pysam`, `cyvcf2`) |
 | `sample_qc.yaml` | The per-clone QC summary and NJ tree (`cyvcf2`, `matplotlib`, `biopython`) |
+| `filter_summary.yaml` | The filter summary across donors (`numpy`, `matplotlib`) |
 | `plot.yaml` | the alluvial plot and the clonality mixture model (`ggplot2`, `ggalluvial`, `cowplot`, `colorspace`) |
 
 ### Scripts
@@ -305,6 +322,7 @@ Each rule uses its own env from `workflow/envs/`, built automatically with `--us
 | `phylo_input.py` | Rebuilds each PASS SNV site from its original multiallelic record, for CellPhy and SCM |
 | `synthetic_germline.py` | Adds a synthetic `0/0` germline sample to the phylogenetic input, to root the tree |
 | `sample_qc.py` | Per-clone QC summary with robust z-scores and a quick neighbour-joining tree, to spot outlier clones |
+| `filter_summary.py` | Tables and plots of filtering outcomes across donors, grouped by dataset |
 
 ### Rule graph
 
@@ -398,5 +416,10 @@ flowchart TB
     read_filter --> phylo_input
     cna_mask_vcf --> phylo_input
     phylo_input --> synthetic_germline
+    phylo_input --> sample_qc
+    filter_counts --> filter_summary
+    snv_filter --> filter_summary
+    read_filter --> filter_summary
+    sample_qc --> filter_summary
     rescue_sites --> phylo_input
 ```

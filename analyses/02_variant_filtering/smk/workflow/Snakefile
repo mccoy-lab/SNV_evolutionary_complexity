@@ -218,7 +218,8 @@ rule all:
         expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz", donor=DONORS),
         expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.synthetic_germline.vcf.gz", donor=DONORS),
         expand(f"{OUT}/{{donor}}/filter_stats/{{donor}}.allele_fates.tsv.gz", donor=DONORS),
-        expand(f"{FILTER_STATS}/sample_qc/{{donor}}.sample_qc.pdf", donor=DONORS)
+        expand(f"{FILTER_STATS}/sample_qc/{{donor}}.sample_qc.pdf", donor=DONORS),
+        f"{OUT}/filter_summary/filter_summary.pdf"
 
 ## -- setup -- ##
 
@@ -1777,4 +1778,47 @@ rule allele_fates:
         # alleles per step and status
         gzip -dc {output.tsv} | awk -F '\\t' 'NR > 1 {{ n[$7 "\\t" $8 "\\t" $9]++ }} END {{ for (k in n) print k "\\t" n[k] }}' \\
             | sort -k1,1n > {log}
+        """
+
+## -- Filter summary across donors -- ##
+
+FILTER_SUMMARY = f"{OUT}/filter_summary"
+
+def per_donor(path):
+    # one file per donor, in DONORS order
+    return expand(path, donor=DONORS)
+
+rule filter_summary:
+# Filtering outcomes across every donor 
+    input:
+        ledger = per_donor(rules.filter_counts.output.ledger),
+        fates = per_donor(rules.filter_counts.output.fates),
+        snv_summary = per_donor(rules.snv_filter.output.summary),
+        read_summary = per_donor(rules.read_filter.output.summary),
+        read_settings = per_donor(rules.read_filter.output.settings),
+        sample_qc = per_donor(rules.sample_qc.output.tsv)
+    output:
+        steps = f"{FILTER_SUMMARY}/filter_steps.tsv",
+        flags = f"{FILTER_SUMMARY}/flag_summary.tsv",
+        thresholds = f"{FILTER_SUMMARY}/read_filter_thresholds.tsv",
+        clone_fates = f"{FILTER_SUMMARY}/clone_fates.tsv",
+        clone_qc = f"{FILTER_SUMMARY}/clone_qc.tsv",
+        pdf = f"{FILTER_SUMMARY}/filter_summary.pdf"
+    params:
+        script = f"{workflow.basedir}/scripts/filter_summary.py",
+        donors = json.dumps([{"donor": d, "dataset": donor_config(d)["dataset"]} for d in DONORS])
+    resources:
+        mem_mb = 4000
+    log:
+        "logs/filter_summary.log"
+    conda:
+        "envs/filter_summary.yaml"
+    shell:
+        """
+        python {params.script} --donors '{params.donors}' \\
+            --ledger {input.ledger} --fates {input.fates} \\
+            --snv-summary {input.snv_summary} --read-summary {input.read_summary} \\
+            --read-settings {input.read_settings} --sample-qc {input.sample_qc} \\
+            --out-steps {output.steps} --out-flags {output.flags} --out-thresholds {output.thresholds} \\
+            --out-clone-fates {output.clone_fates} --out-clone-qc {output.clone_qc} --out-pdf {output.pdf} &> {log}
         """
