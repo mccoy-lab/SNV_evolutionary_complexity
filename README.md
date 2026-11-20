@@ -31,6 +31,8 @@ Each run processes a full cohort of clones derived from a single donor. This max
 
 ## nf-scWGS-pp: data preprocessing pipeline
 
+A short summary of the two genotyping workflows (processes, inputs, outputs) is in [docs/WORKFLOWS.md](docs/WORKFLOWS.md).
+
 A Nextflow DSL2 pipeline (step 1 above) that turns a directory of per-clone BAM files from a single donor into a joint-genotyped, GRCh38, split-multiallelic VCF. It has three entry points:
 
 | Entry | Command | What it does |
@@ -148,7 +150,6 @@ Profiles combine, e.g. `-profile singularity,slurm`.
 | `envs/variant_calling.yaml` (`nf_variant_calling`) | `gatk` | `prep_resources`, BAM validation, discovery, `build_sites`, `gatk_force_call`, `process_vcf` (GATK 4.6.2, samtools, bcftools) |
 | `envs/liftover.yaml` (`nf_liftover`) | `liftover` | `LIFTOVER_VCFS` |
 | `envs/bwa.yaml` | `bwa` | `realign` |
-| `envs/compare.yaml` (`snv_compare`) | | analysis scripts only (`scripts/`), not used by the pipeline |
 
 ```bash
 mamba env create -f envs/variant_calling.yaml
@@ -185,7 +186,6 @@ Needs `nextflow`, a python with pysam, `bcftools` and `samtools` on `PATH`. On m
 ### Scripts
 
 - `scripts/invalidate_liftover.sh`: clears `LIFTOVER_VCFS` work-dir outputs so a `-resume` run re-executes the liftover step.
-- `scripts/extract_gatk_clone.sh`, `scripts/extract_caveman.sh`, `scripts/compare_caveman_gatk.py`: compare the calls of one clone in a discovery-pipeline VCF with its CaVEMan calls (site overlap, AD/DP/VAF agreement, why sites are missing). Matching is done on the pre-liftover coordinates in `INFO/SRC_*`. Environment: `envs/compare.yaml`.
 
 ### Status
 
