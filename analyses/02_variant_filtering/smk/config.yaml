@@ -118,7 +118,10 @@ clonality:
 read_filter:
   min_read_mapq: 30               # reads counted: MAPQ >= this (Sequoia: cgpVAF -mq 30)
   min_base_qual: 25               # reads counted: base quality at the site >= this (Sequoia: cgpVAF -bq 25)
-  min_mut_reads: 5                # few_mut_reads: fewer mutant reads than this
+  min_mut_reads: auto             # few_mut_reads: fewer mutant reads than this; a number, or auto (set per donor from its depth and noise)
+  min_mut_reads_precision: 0.5    # auto: the lowest threshold at which private SNVs with each read count are still at least this share real
+  min_mut_reads_floor: 3          # auto: never below this
+  min_mut_reads_ceiling: null     # auto: never above this (null: no limit)
   max_as_deficit: 11              # asmd: median (read length - AS) of mutant reads above this (ASMD >= 140 at 151 bp)
   max_clip_median: 0              # clpm: median soft-clipped bases of mutant reads above this
   min_mut_mapq: null              # mut_mapq: median MAPQ of mutant reads below this (reads below min_read_mapq are already not counted)

@@ -1295,10 +1295,12 @@ rule read_filter:
         tbi = f"{OUT}/{{donor}}/read_filter/{{donor}}.grch38.read_filter.vcf.gz.tbi",
         stats = f"{OUT}/{{donor}}/read_filter/{{donor}}.read_metrics.tsv.gz",
         summary = f"{OUT}/{{donor}}/read_filter/{{donor}}.read_filter_summary.tsv",
-        ledger = f"{LEDGER}.read_filter.tsv"
+        ledger = f"{LEDGER}.read_filter.tsv",
+        settings = f"{OUT}/{{donor}}/read_filter/{{donor}}.read_filter_settings.json"
     params:
         script = f"{workflow.basedir}/scripts/read_filter.py",
-        settings = json.dumps(config["read_filter"])
+        settings = json.dumps({**config["read_filter"],
+                               **{k: config["snv_filter"][k] for k in ("carrier_min_alt", "vaf_present")}})
     resources:
         mem_mb = 8000,
         runtime = lambda wc, attempt: 60 * attempt
@@ -1312,7 +1314,8 @@ rule read_filter:
         step=$(awk -F '\\t' '$2 + 0 > m {{ m = $2 + 0 }} END {{ print m + 1 }}' {input.sf_ledger})
         python {params.script} apply --vcf {input.vcf} --chunks {input.chunks} --params '{params.settings}' \\
             --out {output.vcf} --stats {output.stats} --summary {output.summary} \\
-            --ledger {output.ledger} --donor {wildcards.donor} --ledger-step $step 2> {log}
+            --settings-out {output.settings} --ledger {output.ledger} --donor {wildcards.donor} \\
+            --ledger-step $step 2> {log}
         bcftools index --tbi {output.vcf} 2>> {log}
         cat {output.summary} >> {log}
         """
@@ -1320,12 +1323,12 @@ rule read_filter:
 rule read_filter_plot:
 # One panel per read-level flag: distribution of its metric, stacked by allele fate, with the threshold
     input:
-        stats = rules.read_filter.output.stats
+        stats = rules.read_filter.output.stats,
+        settings = rules.read_filter.output.settings       # as applied, with the donor's min_mut_reads
     output:
         pdf = f"{OUT}/{{donor}}/read_filter/{{donor}}.read_filter_plots.pdf"
     params:
-        script = f"{workflow.basedir}/scripts/plot_read_filter.R",
-        settings = json.dumps(config["read_filter"])
+        script = f"{workflow.basedir}/scripts/plot_read_filter.R"
     log:
         "logs/read_filter/{donor}.plot.log"
     conda:
@@ -1334,7 +1337,7 @@ rule read_filter_plot:
         mem_mb = 8000
     shell:
         """
-        Rscript {params.script} {input.stats} '{params.settings}' {output.pdf} &> {log}
+        Rscript {params.script} {input.stats} "$(cat {input.settings})" {output.pdf} &> {log}
         """
 
 ## -- Clonality -- ##

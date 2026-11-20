@@ -30,7 +30,8 @@ Runs in two steps so the BAM work can be split across chromosomes:
   apply    (one job per donor) the flags, soft-masked VCF of the PASS alleles, statistics, summary and ledger
 
 Flags (FILTER IDs); a flag whose threshold is null in the config is off:
-  few_mut_reads  n_mut_reads < min_mut_reads (too few mutant reads for the medians)
+  few_mut_reads  n_mut_reads < min_mut_reads (too few mutant reads for the medians); min_mut_reads: auto sets it
+                 per donor from its depth (calibrate_min_mut_reads)
   asmd           as_deficit_median > max_as_deficit
   clpm           clip_median > max_clip_median
   mut_mapq       mapq_median < min_mut_mapq
@@ -192,6 +193,72 @@ def fmt(x):
     return str(x)
 
 
+def binom_pmf(d, p):
+    """Binomial(d, p) probabilities of 0..d."""
+    n = np.arange(d + 1)
+    lg = np.array([math.lgamma(x + 1) for x in range(d + 1)])
+    return np.exp(lg[d] - lg[n] - lg[d - n] + n * math.log(p) + (d - n) * math.log1p(-p))
+
+
+def calibrate_min_mut_reads(S, autosomal, other_flags, P):
+    """Depth-based min_mut_reads for min_mut_reads: auto.
+
+    Real private SNVs: a clonal SNV private to one clone is modelled from the donor's shared autosomal alleles
+    (>= 2 carriers) that no other enabled flag removes and whose counted reads support the call (mutant reads >=
+    carrier_min_alt per carrier, pooled VAF >= vaf_present; alleles the caller placed but the BAM reads do not show
+    are left out). Its depth is drawn from their per-carrier depth, its mutant reads are binomial at their median
+    pooled VAF, and it is called when mutant reads >= carrier_min_alt and VAF >= vaf_present. This gives q(n), the
+    share of called real private SNVs with n mutant reads.
+
+    Observed private SNVs: autosomal alleles with one carrier that no other enabled flag removes, counted by n.
+    Their high-n tail (n with q(>= n) <= 0.25), where noise is rare, sets the number of real private SNVs R, and
+    precision(n) = min(1, R q(n) / observed(n)). The threshold is the smallest k such that every n from k up to
+    the tail has precision >= min_mut_reads_precision, within min_mut_reads_floor and min_mut_reads_ceiling.
+    Returns (k, calibration details)."""
+    floor, ceiling = P.get("min_mut_reads_floor") or 1, P.get("min_mut_reads_ceiling")
+    nc, mut, tot = S["n_carriers"], S["n_mut_reads"], S["n_mut_reads"] + S["n_ref_reads"]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        supported = (mut >= P["carrier_min_alt"] * nc) & (mut / tot >= P["vaf_present"])
+    use = (nc >= 2) & autosomal & ~other_flags & supported
+    private = (nc == 1) & autosomal & ~other_flags & ~np.isnan(mut)
+    n = int(use.sum())
+    if n < 100 or not private.any():
+        log.warning(f"min_mut_reads auto: {n} calibration alleles (shared, supported, autosomal) and "
+                    f"{int(private.sum())} private alleles; using the floor {floor}")
+        return floor, {"min_mut_reads_calibration_alleles": n}
+
+    nmax = 1000
+    depth = np.minimum(np.rint(tot[use] / nc[use]).astype(int), nmax)
+    vaf = float(np.clip(np.median(mut[use] / tot[use]), 0.01, 0.99))
+    q = np.zeros(nmax + 2)
+    for d, c in zip(*np.unique(depth, return_counts=True)):
+        reads = np.arange(d + 1)
+        q[: d + 1] += c * binom_pmf(d, vaf) * ((reads >= P["carrier_min_alt"]) & (reads >= P["vaf_present"] * d))
+    q /= q.sum()
+    tail_q = np.cumsum(q[::-1])[::-1]                     # tail_q[n]: share of real private SNVs with >= n reads
+    obs = np.bincount(np.minimum(mut[private], nmax + 1).astype(int), minlength=nmax + 2).astype(float)
+    tail = int(np.flatnonzero(tail_q <= 0.25).min())
+    real = obs[tail:].sum() / tail_q[tail]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        prec = np.where(obs > 0, np.minimum(1.0, real * q / obs), 1.0)
+    k = tail
+    while k > P["carrier_min_alt"] and prec[k - 1] >= P["min_mut_reads_precision"]:
+        k -= 1
+    k = max(k, floor) if ceiling is None else min(max(k, floor), ceiling)
+    info = {"min_mut_reads_calibration_alleles": n, "min_mut_reads_depth_median": float(np.median(depth)),
+            "min_mut_reads_vaf": round(vaf, 4), "min_mut_reads_real_private": round(float(real)),
+            "min_mut_reads_precision_at": round(float(prec[k]), 4),
+            "min_mut_reads_precision_below": round(float(prec[k - 1]), 4) if k > 0 else None,
+            "min_mut_reads_expected_sensitivity": round(float(tail_q[k]), 4)}
+    log.info(f"min_mut_reads auto: {k} ({n:,} shared supported autosomal alleles: median per-carrier depth "
+             f"{info['min_mut_reads_depth_median']:g}, VAF {vaf:.3f}; ~{real:,.0f} real private SNVs; precision "
+             f"{prec[k]:.2f} at {k} mutant reads, {prec[k - 1]:.2f} at {k - 1}; a real private SNV keeps >= {k} "
+             f"mutant reads with probability {tail_q[k]:.2f})")
+    log.info("min_mut_reads auto, private alleles by mutant reads (n: observed, expected real, precision): " +
+             "; ".join(f"{i}: {obs[i]:,.0f}, {real * q[i]:,.0f}, {prec[i]:.2f}" for i in range(P["carrier_min_alt"], tail + 1)))
+    return k, info
+
+
 def flag_table(S, P):
     """Flags of the enabled filters, in FLAGS order: {name: bool array}."""
     f = {}
@@ -226,6 +293,12 @@ def apply(args):
     m = len(rows)
     S = {k: np.array([np.nan if r[i] == "NA" else float(r[i]) for r in rows]) for i, k in enumerate(header) if k in METRICS}
     keys = [(r[0], int(r[1]), r[2], r[3]) for r in rows]
+    if P.get("min_mut_reads") == "auto":
+        others = flag_table(S, {**P, "min_mut_reads": None})
+        other = np.any(np.column_stack(list(others.values())), axis=1) if others and m else np.zeros(m, bool)
+        autosomal = np.array([r[0] not in ("chrX", "chrY", "X", "Y") for r in rows], bool)
+        P["min_mut_reads"], info = calibrate_min_mut_reads(S, autosomal, other, P)
+        P.update(info)
     F = flag_table(S, P)
     names = list(F)
     Fm = np.column_stack([F[k] for k in names]) if names and m else np.zeros((m, len(names)), bool)
@@ -256,6 +329,9 @@ def apply(args):
     vcf.close()
     if i != m:
         sys.exit(f"the VCF has {i} PASS records but the read metrics have {m}")
+    if args.settings_out:
+        with open(args.settings_out, "w") as fh:
+            json.dump(P, fh)
 
     with gzip.open(args.stats, "wt") as fh:
         fh.write("\t".join(["chrom", "pos", "ref", "alt", "filter"] + METRICS) + "\n")
@@ -294,10 +370,12 @@ def main():
     b = sub.add_parser("apply", help="gather: flags, VCF, statistics, summary and ledger")
     b.add_argument("--vcf", required=True, help="snv_filter VCF, in the order of --chunks")
     b.add_argument("--chunks", required=True, nargs="+", help="per-chromosome read metrics, in VCF order")
-    b.add_argument("--params", required=True, help="read_filter settings as JSON")
+    b.add_argument("--params", required=True, help="read_filter settings, plus carrier_min_alt and vaf_present "
+                   "(snv_filter settings) for min_mut_reads: auto, as JSON")
     b.add_argument("--out", required=True, help="soft-masked VCF of the snv_filter PASS alleles (bgzipped)")
     b.add_argument("--stats", required=True, help="per-allele read metrics and flags (TSV, gzipped)")
     b.add_argument("--summary", required=True, help="alleles per flag (TSV)")
+    b.add_argument("--settings-out", help="settings as applied, with the donor's min_mut_reads (JSON, optional)")
     b.add_argument("--ledger", help="filter-ledger table to write (optional)")
     b.add_argument("--donor", default=".")
     b.add_argument("--ledger-step", type=int, default=1, help="ledger step number of the first flag")
