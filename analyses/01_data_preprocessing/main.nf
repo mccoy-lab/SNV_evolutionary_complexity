@@ -2,10 +2,15 @@
 nextflow.enable.dsl = 2
 
 // Include subworkflows
+include { validateParameters } from 'plugin/nf-schema'
 include { prep_resources }            from "./subworkflows/prep_resources/main"
 include { variant_calling }           from "./subworkflows/variant_calling/main"
 include { process_vcf }               from "./subworkflows/process_vcf/main"
 include { realign as realign_sub }   from "./subworkflows/realign/main"
+include { build_sites }              from "./subworkflows/build_sites/main"
+include { validate_bams }            from "./subworkflows/validate_bams/main"
+include { gatk_force_call }          from "./subworkflows/gatk_force_call/main"
+include { FILTER_GIVEN }             from "./subworkflows/gatk_force_call/modules/filter_given.nf"
 
 
 //
@@ -20,7 +25,9 @@ if (params.help) {
     ==========================================================================
 
     USAGE:
-        nextflow run main.nf -params-file <params.json> -profile <profile>
+        nextflow run main.nf -params-file <params.json> -profile <profile>                      # discovery: call + force-call + genotype
+        nextflow run main.nf -entry forcecall -params-file <params.json> -profile <profile>     # genotype existing calls (see below)
+        nextflow run main.nf -entry realign   -params-file <params.json> -profile <profile>     # re-align BAMs to GRCh38
         nextflow run main.nf -params-file <params.json> -profile <profile> -c config/user.config
 
     INPUT/OUTPUT OPTIONS:
@@ -36,8 +43,16 @@ if (params.help) {
     SCATTER/GATHER OPTIONS:
         --scatter_count    Number of genomic intervals for scattering (default: ${params.scatter_count})
 
-    GENOMICSDB OPTIONS:
-        --genomicsdb_batch_size    Batch size for GenomicsDBImport (default: ${params.genomicsdb_batch_size})
+    DISCOVERY BATCHING:
+        --batch_size      Clones per batch in the discovery joint-genotyping pass (default: ${params.batch_size})
+
+    FORCECALL ENTRY (-entry forcecall): genotype pre-existing PASS calls in every clone BAM
+        --existing_calls         VCF(s) of existing calls (file, glob or directory; one per clone, e.g. '/path/*.flag.vcf.gz')
+        --existing_calls_filter  FILTER value(s) to keep (default: ${params.existing_calls_filter})
+        --existing_calls_build   grch37 or grch38 (default: aligned_to); grch37 calls on grch38 BAMs are lifted as sites
+        --min_callers            Keep sites passing in at least N call sets (default: ${params.min_callers})
+        --variant_types          bcftools -v types to genotype, e.g. 'snps' or 'snps,indels' (default: ${params.variant_types})
+        --gga_force_output       Output every given site whatever its QUAL (default: ${params.gga_force_output})
 
     EXECUTION PROFILES (choose one):
         -profile docker        Use Docker containers
@@ -70,9 +85,9 @@ if (params.version) {
     exit(0)
 }
 
-// Parameter validation
-if (!params.output_folder && !params.help && !params.version) {
-    error "Error: --output_folder is required. Use --help for usage information."
+// Parameter validation (nextflow_schema.json)
+if (!params.help && !params.version) {
+    validateParameters()
 }
 
 
@@ -106,6 +121,76 @@ workflow {
 
     // Merge scatters + split multiallelic (liftover GRCh37→GRCh38 only if needed)
     process_vcf(variant_calling.out.multisample_vcf)
+
+}
+
+
+//----------------------------------------------------------------------------//
+// forcecall entry — genotype existing PASS calls in every clone BAM
+// (PASS sites of params.existing_calls → HaplotypeCaller --alleles per clone →
+// joint genotyping). Output: same VCF as the default workflow, no discovery step.
+//----------------------------------------------------------------------------//
+
+workflow forcecall {
+
+    println "\n"
+    println "nf-scWGS-pp forcecall: force-calling existing PASS calls in every clone BAM."
+    println "Usage: nextflow run main.nf -entry forcecall -params-file <params.json> -profile <profile>"
+    println "\n"
+
+    if (!params.input_folder)   error "Error: --input_folder is required for the forcecall entry."
+    if (!params.existing_calls) error "Error: --existing_calls is required for the forcecall entry."
+    if (!params.individual)     error "Error: --individual is required for the forcecall entry."
+
+    // Clone BAMs; clone name = filename prefix before the first '.'
+    // e.g. PD37580a_lo0002.sample.dupmarked.bam -> PD37580a_lo0002
+    input_bam_ch = Channel.fromPath("${params.input_folder}/*.bam")
+        .map { bam -> tuple(bam.name.tokenize('.')[0], bam) }
+
+    // Existing calls: one VCF per clone (a directory is read as <dir>/*.vcf.gz)
+    def calls_pattern = new File(params.existing_calls).isDirectory()
+        ? "${params.existing_calls}/*.vcf.gz"
+        : params.existing_calls
+    existing_calls_ch = Channel.fromPath(calls_pattern, checkIfExists: true)
+        .map { vcf -> tuple(vcf.name.replaceAll(/\.vcf(\.gz)?$/, ''), vcf) }
+
+    // Build of the existing calls. Same as the BAMs by default; GRCh37 calls with GRCh38 BAMs are lifted
+    // as sites, before genotyping (the genotypes are never lifted)
+    def calls_build = params.existing_calls_build ?: params.aligned_to
+    def lift_sites  = calls_build != params.aligned_to
+    if (lift_sites) {
+        if (!(calls_build == 'grch37' && params.aligned_to == 'grch38'))
+            error "Error: --existing_calls_build '${calls_build}' with --aligned_to '${params.aligned_to}' is not supported (only grch37 calls on grch38 BAMs)."
+        if (!params.grch37 || !params.chain)
+            error "Error: lifting the sites of GRCh37 calls needs --grch37 and --chain."
+        if (!file("${params.grch37}.fai").exists())
+            error "Error: ${params.grch37}.fai not found (samtools faidx)."
+    }
+
+    // Reference index, scatter intervals, BAM sort check
+    prep_resources(input_bam_ch)
+
+    // Union of PASS alleles of the existing calls (one record per position), split by scatter interval
+    ref_ch       = prep_resources.out.ref_ch.map { ref, fai, dict -> tuple(ref, fai) }
+    calls_ref_ch = lift_sites ? Channel.value(tuple(file(params.grch37), file("${params.grch37}.fai"))) : ref_ch
+    build_sites(existing_calls_ch, prep_resources.out.interval_ch, calls_ref_ch, ref_ch, lift_sites)
+
+    // Index the BAMs and keep those compatible with the reference
+    validate_bams(prep_resources.out.sorted_bam_ch, prep_resources.out.ref_ch)
+
+    // HaplotypeCaller --alleles at the sites → joint genotyping (the force-call pass of the default workflow)
+    gatk_force_call(
+        validate_bams.out.validated_bam_ch,
+        build_sites.out.interval_sites_ch,
+        prep_resources.out.interval_ch,
+        prep_resources.out.ref_ch
+    )
+
+    // Merge scatters + split multiallelic (liftover GRCh37→GRCh38 only if needed)
+    process_vcf(gatk_force_call.out.multisample_vcf)
+
+    // The split VCF also has the alleles GATK reports at the given positions; keep the given ones
+    FILTER_GIVEN(process_vcf.out.final_vcf)
 
 }
 
