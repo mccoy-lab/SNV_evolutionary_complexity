@@ -1,0 +1,538 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/mccoy-lab/SNV_evolutionary_complexity/main/analyses/02_variant_filtering/nf/nextflow_schema.json",
+  "title": "nf-scWGS-filter parameters",
+  "description": "Somatic SNV filtering of clone-based WGS data",
+  "type": "object",
+  "$defs": {
+    "input_output": {
+      "title": "Input/output options",
+      "type": "object",
+      "properties": {
+        "manifest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "file-path",
+          "description": "CSV, one row per donor (see README)"
+        },
+        "vcf_joint": {
+          "type": "string",
+          "default": "{vcf_dir}/{donor}/{donor}.grch38.vcf.gz",
+          "description": "joint (multiallelic) VCF from 01_data_preprocessing"
+        },
+        "bams": {
+          "type": "string",
+          "default": "{bam_dir}/{donor}/{sample}.bam",
+          "description": "one BAM per VCF sample"
+        },
+        "output_folder": {
+          "type": "string",
+          "format": "directory-path"
+        },
+        "rescue_sites": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "optional TSV (donor, chrom, pos, ref, alt): SNVs added to the phylogenetic input"
+        }
+      },
+      "required": [
+        "manifest",
+        "output_folder"
+      ]
+    },
+    "resources": {
+      "title": "Resources",
+      "type": "object",
+      "properties": {
+        "resources_dir": {
+          "type": "string"
+        },
+        "strict_mask_url": {
+          "type": "string",
+          "default": "https:",
+          "description": "ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/working/20160622_genome_mask_GRCh38/StrictMask/20160622.allChr.mask.bed\""
+        },
+        "tgp_pon_url": {
+          "type": "string",
+          "default": "https:",
+          "description": "storage.googleapis.com/gatk-best-practices/somatic-hg38\""
+        },
+        "gatk_bundle_url": {
+          "type": "string",
+          "default": "https:",
+          "description": "storage.googleapis.com/gcp-public-data--broad-references/hg38/v0\""
+        },
+        "ascat_refs_url": {
+          "type": "string",
+          "default": "https:",
+          "description": "zenodo.org/records/14008443/files\""
+        },
+        "cytoband_url": {
+          "type": "string",
+          "default": "https:",
+          "description": "hgdownload.soe.ucsc.edu/goldenPath/hg38/database/cytoBand.txt.gz\""
+        },
+        "site_mask_extra_beds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "extra BEDs of regions to exclude"
+        }
+      }
+    },
+    "vqsr": {
+      "title": "VQSR",
+      "type": "object",
+      "properties": {
+        "vqsr_resources": {
+          "type": "string"
+        },
+        "vqsr_snp_annotations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "QD",
+            "MQ",
+            "MQRankSum",
+            "ReadPosRankSum",
+            "FS",
+            "SOR",
+            "DP"
+          ]
+        },
+        "vqsr_snp_max_gaussians": {
+          "type": "integer",
+          "default": 6
+        },
+        "vqsr_snp_filter_level": {
+          "type": "number",
+          "default": 99.7
+        },
+        "vqsr_indel_annotations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "QD",
+            "MQRankSum",
+            "ReadPosRankSum",
+            "FS",
+            "SOR",
+            "DP"
+          ]
+        },
+        "vqsr_indel_max_gaussians": {
+          "type": "integer",
+          "default": 4
+        },
+        "vqsr_indel_filter_level": {
+          "type": "number",
+          "default": 99.0
+        },
+        "vqsr_tranches": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "default": [
+            100.0,
+            99.95,
+            99.9,
+            99.8,
+            99.7,
+            99.6,
+            99.5,
+            99.0,
+            90.0
+          ]
+        }
+      }
+    },
+    "coverage": {
+      "title": "Library coverage filter",
+      "type": "object",
+      "properties": {
+        "coverage_min_mapq": {
+          "type": "integer",
+          "default": 20
+        },
+        "coverage_min_median_depth": {
+          "type": "integer",
+          "default": 8
+        }
+      }
+    },
+    "ascat": {
+      "title": "ASCAT",
+      "type": "object",
+      "properties": {
+        "ascat_mode": {
+          "type": "string",
+          "enum": [
+            "matched",
+            "unmatched"
+          ],
+          "default": "unmatched",
+          "description": "\"matched\" or \"unmatched\"; per-donor override in the manifest"
+        },
+        "ascat_platform": {
+          "type": "string",
+          "default": "WGS_hg38_50X"
+        },
+        "ascat_penalty": {
+          "type": "integer",
+          "default": 70
+        },
+        "ascat_gamma": {
+          "type": "integer",
+          "default": 1
+        },
+        "ascat_min_purity": {
+          "type": "number",
+          "default": 0.8
+        },
+        "ascat_max_purity": {
+          "type": "number",
+          "default": 1.05
+        },
+        "ascat_min_ploidy": {
+          "type": "number",
+          "default": 1.5
+        },
+        "ascat_max_ploidy": {
+          "type": "number",
+          "default": 4.0
+        },
+        "ascat_min_counts": {
+          "type": "integer",
+          "default": 10
+        },
+        "ascat_min_base_qual": {
+          "type": "integer",
+          "default": 20
+        },
+        "ascat_min_map_qual": {
+          "type": "integer",
+          "default": 35
+        },
+        "ascat_seed": {
+          "type": "integer",
+          "default": 1
+        }
+      }
+    },
+    "cna_mask": {
+      "title": "Arm-level CNA mask",
+      "type": "object",
+      "properties": {
+        "cna_mask_min_arm_frac": {
+          "type": "number",
+          "default": 0.8
+        },
+        "cna_mask_min_segmented_frac": {
+          "type": "number",
+          "default": 0.5
+        }
+      }
+    },
+    "pgermlinepoly": {
+      "title": "pGermlinePoly",
+      "type": "object",
+      "properties": {
+        "pgermlinepoly_modes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "em",
+            "lrt",
+            "mutect2",
+            "betabinomial"
+          ]
+        },
+        "pgermlinepoly_annotations": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "pgermlinepoly_eps": {
+          "type": "number",
+          "default": 0.001
+        },
+        "pgermlinepoly_delta": {
+          "type": "number",
+          "default": 0.0001
+        },
+        "pgermlinepoly_max_iter": {
+          "type": "integer",
+          "default": 50
+        },
+        "pgermlinepoly_algo": {
+          "type": "string",
+          "default": "L-BFGS-B"
+        },
+        "pgermlinepoly_reorient": {
+          "type": "boolean",
+          "default": true
+        },
+        "pgermlinepoly_anno_std": {
+          "type": "boolean",
+          "default": false
+        },
+        "pgermlinepoly_threads": {
+          "type": "integer",
+          "default": 4
+        }
+      }
+    },
+    "snv_filter": {
+      "title": "Site-wise SNV filter",
+      "type": "object",
+      "properties": {
+        "snv_filter_min_depth": {
+          "type": "integer",
+          "default": 10
+        },
+        "snv_filter_max_depth": {
+          "type": "integer",
+          "default": 500
+        },
+        "snv_filter_germline_log10q": {
+          "type": "integer",
+          "default": -5
+        },
+        "snv_filter_pgp_germline": {
+          "type": "number",
+          "default": 0.95
+        },
+        "snv_filter_max_rho": {
+          "type": "number",
+          "default": 0.1
+        },
+        "snv_filter_carrier_min_alt": {
+          "type": "integer",
+          "default": 2
+        },
+        "snv_filter_vaf_present": {
+          "type": "number",
+          "default": 0.3
+        },
+        "snv_filter_vaf_absent": {
+          "type": "number",
+          "default": 0.1
+        },
+        "snv_filter_low_vaf_min_alt": {
+          "type": "integer",
+          "default": 3
+        },
+        "snv_filter_low_vaf_p": {
+          "type": "number",
+          "default": 0.001
+        },
+        "snv_filter_noncarrier_error": {
+          "type": "number",
+          "default": 0.01
+        },
+        "snv_filter_noncarrier_q": {
+          "type": "number",
+          "default": 0.05
+        },
+        "snv_filter_max_missing": {
+          "type": "number",
+          "default": 0.2
+        },
+        "snv_filter_min_informative": {
+          "type": "integer",
+          "default": 3
+        },
+        "snv_filter_min_gq": {
+          "type": "integer",
+          "default": 30
+        },
+        "snv_filter_sensitivity_vaf": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "default": [
+            0.4,
+            0.6
+          ]
+        },
+        "snv_filter_sensitivity_filters": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "depth",
+            "missing",
+            "min_informative",
+            "low_gq"
+          ]
+        }
+      }
+    },
+    "read_filter": {
+      "title": "Read-level filter",
+      "type": "object",
+      "properties": {
+        "read_filter_min_read_mapq": {
+          "type": "integer",
+          "default": 30
+        },
+        "read_filter_min_base_qual": {
+          "type": "integer",
+          "default": 25
+        },
+        "read_filter_min_mut_reads": {
+          "type": "integer",
+          "default": 5
+        },
+        "read_filter_max_as_deficit": {
+          "type": "integer",
+          "default": 11
+        },
+        "read_filter_max_clip_median": {
+          "type": "integer",
+          "default": 0
+        },
+        "read_filter_min_mut_mapq": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "read_filter_min_pos_median": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "read_filter_min_bq25_frac": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "read_filter_strand_min_reads": {
+          "type": "integer",
+          "default": 5
+        },
+        "read_filter_strand_min_frac": {
+          "type": "number",
+          "default": 0.1
+        }
+      }
+    },
+    "clonality": {
+      "title": "Clonality",
+      "type": "object",
+      "properties": {
+        "clonality_min_alt": {
+          "type": "integer",
+          "default": 4
+        },
+        "clonality_min_sites": {
+          "type": "integer",
+          "default": 5
+        },
+        "clonality_max_components": {
+          "type": "integer",
+          "default": 3
+        },
+        "clonality_min_vaf": {
+          "type": "number",
+          "default": 0.4
+        },
+        "clonality_seed": {
+          "type": "integer",
+          "default": 1
+        }
+      }
+    },
+    "other": {
+      "title": "Synthetic germline and per-clone QC",
+      "type": "object",
+      "properties": {
+        "synthetic_germline_gq": {
+          "type": "integer",
+          "default": 99
+        },
+        "sample_qc_z_cutoff": {
+          "type": "number",
+          "default": 3.5
+        },
+        "sample_qc_tree_min_carriers": {
+          "type": "integer",
+          "default": 2
+        }
+      }
+    },
+    "generic": {
+      "title": "Generic options",
+      "type": "object",
+      "properties": {
+        "help": {
+          "type": "boolean",
+          "default": false,
+          "description": "Print usage and exit"
+        },
+        "version": {
+          "type": "boolean",
+          "default": false,
+          "description": "Print version and exit"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "$ref": "#/$defs/input_output"
+    },
+    {
+      "$ref": "#/$defs/resources"
+    },
+    {
+      "$ref": "#/$defs/vqsr"
+    },
+    {
+      "$ref": "#/$defs/coverage"
+    },
+    {
+      "$ref": "#/$defs/ascat"
+    },
+    {
+      "$ref": "#/$defs/cna_mask"
+    },
+    {
+      "$ref": "#/$defs/pgermlinepoly"
+    },
+    {
+      "$ref": "#/$defs/snv_filter"
+    },
+    {
+      "$ref": "#/$defs/read_filter"
+    },
+    {
+      "$ref": "#/$defs/clonality"
+    },
+    {
+      "$ref": "#/$defs/other"
+    },
+    {
+      "$ref": "#/$defs/generic"
+    }
+  ]
+}

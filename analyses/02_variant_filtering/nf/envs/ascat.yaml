@@ -1,0 +1,12 @@
+name: vf_ascat
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - ascat=3.2.0
+  - cancerit-allelecount=4.3.0
+  - bedtools
+  - bcftools
+  - r-data.table
+  - samtools
+  - r-jsonlite

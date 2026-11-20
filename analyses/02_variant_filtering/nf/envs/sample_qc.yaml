@@ -1,0 +1,10 @@
+name: vf_sample_qc
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.12
+  - cyvcf2
+  - numpy
+  - matplotlib
+  - biopython

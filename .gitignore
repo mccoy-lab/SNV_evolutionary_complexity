@@ -13,3 +13,6 @@ results/
 tmp/
 slurm_logs/
 scratch/
+
+# nextflow stub tests
+.stub_work/

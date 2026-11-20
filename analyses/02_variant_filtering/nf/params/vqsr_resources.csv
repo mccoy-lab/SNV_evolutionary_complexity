@@ -1,0 +1,8 @@
+mode,name,file,index,known,training,truth,prior
+snp,hapmap,hapmap_3.3.hg38.vcf.gz,hapmap_3.3.hg38.vcf.gz.tbi,false,true,true,15
+snp,omni,1000G_omni2.5.hg38.vcf.gz,1000G_omni2.5.hg38.vcf.gz.tbi,false,true,true,12
+snp,1000G,1000G_phase1.snps.high_confidence.hg38.vcf.gz,1000G_phase1.snps.high_confidence.hg38.vcf.gz.tbi,false,true,false,10
+snp,dbsnp,Homo_sapiens_assembly38.dbsnp138.vcf,Homo_sapiens_assembly38.dbsnp138.vcf.idx,true,false,false,7
+indel,mills,Mills_and_1000G_gold_standard.indels.hg38.vcf.gz,Mills_and_1000G_gold_standard.indels.hg38.vcf.gz.tbi,false,true,true,12
+indel,axiomPoly,Axiom_Exome_Plus.genotypes.all_populations.poly.hg38.vcf.gz,Axiom_Exome_Plus.genotypes.all_populations.poly.hg38.vcf.gz.tbi,false,true,false,10
+indel,dbsnp,Homo_sapiens_assembly38.dbsnp138.vcf,Homo_sapiens_assembly38.dbsnp138.vcf.idx,true,false,false,2

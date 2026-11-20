@@ -1,0 +1,14 @@
+{
+
+    "manifest"        : "/path/to/SNV_evolutionary_complexity/analyses/02_variant_filtering/nf/params/manifest.csv",
+    "vcf_joint"       : "{vcf_dir}/{donor}/{donor}.grch38.vcf.gz",
+    "bams"            : "{bam_dir}/{donor}/{sample}.bam",
+    "output_folder"   : "/path/to/results",
+    "resources_dir"   : "/path/to/resources",
+
+    "rescue_sites"    : null,
+
+    "ascat_mode"      : "unmatched",
+    "coverage_min_median_depth" : 8
+
+}
