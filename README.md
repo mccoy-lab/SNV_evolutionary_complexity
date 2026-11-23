@@ -6,7 +6,7 @@ Detection of complex ancestries among somatic mutations in clone-based WGS data.
 
 Each run processes a full cohort of clones derived from a single donor. This maximizes the actionable output without over-burdening computational resources.
 
-1. **Data preprocessing:** *Variant calling from clone-based WGS data* — implemented on this branch as **nf-scWGS-pp**, a Nextflow DSL2 pipeline (see below)
+1. **Data preprocessing:** *Variant calling from clone-based WGS data*
 2. **Somatic variant filtering:** *Isolation of somatic variants from multi-sample VCF*
 3. **Phylogenetic inference:** *Reconstructing phylogenetic history using SNVs*
 4. **Stochastic character mapping:** *Infer evolutionary history of each somatic SNV*

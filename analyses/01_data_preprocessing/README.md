@@ -27,6 +27,30 @@ This module implements a Nextflow DSL2 pipeline that turns a directory of per-cl
 
 Run `nextflow run main.nf --help` for the full usage banner.
 
+### Entry points
+
+| Entry | Command | What it does |
+|---|---|---|
+| default | `nextflow run main.nf` | Discovery: HaplotypeCaller in every clone, union of sites, force-call, joint genotyping. Needs BAMs only. |
+| `forcecall` | `nextflow run main.nf -entry forcecall` | Genotypes existing PASS calls (e.g. CaVEMan, one VCF per clone) in every clone BAM. No discovery pass. |
+| `realign` | `nextflow run main.nf -entry realign` | Re-aligns BAMs to GRCh38. |
+
+Both genotyping entries end in `process_vcf` and write the same files (`<individual>.grch38.vcf.gz`, `<individual>.grch38.split.vcf.gz`).
+
+**forcecall** (clone name = BAM file name up to the first `.`):
+1. `build_sites`: keep records with `FILTER == existing_calls_filter` from each VCF, normalise against the reference, keep `variant_types`, take the union over VCFs, split by scatter interval. If the calls are GRCh37 and the BAMs GRCh38 (`--existing_calls_build grch37`), the sites (not the genotypes) are lifted first.
+2. `validate_bams` + `gatk_force_call`: `HaplotypeCaller --alleles` per clone and interval, `CombineGVCFs`, then `GenotypeGVCFs --force-output-intervals` so weak given sites are not dropped. Records stay whole and get `INFO/GIVEN` (1 = existing call, 0 = reported only by GATK).
+3. `process_vcf`, then `FILTER_GIVEN` writes `<individual>.grch38.split.given.vcf.gz` (given alleles only).
+
+| Parameter (forcecall) | Description |
+|---|---|
+| `--existing_calls` | VCF(s) of existing calls: file, glob or directory, one per clone |
+| `--existing_calls_filter` | FILTER value(s) to keep (default `PASS`) |
+| `--existing_calls_build` | `grch37` or `grch38` (default: `aligned_to`) |
+| `--variant_types` | `bcftools -v` types, e.g. `snps` or `snps,indels` (default `snps`) |
+| `--min_callers` | Keep alleles passing in at least N call sets (default 1) |
+| `--gga_force_output` | Output every given site whatever its QUAL (default `true`) |
+
 ### Execution profiles
 
 - `docker` / `singularity` — containerized (`broadinstitute/gatk:4.4.0.0`; liftover/bwa containers still TODO in `config/base.config`)
@@ -47,6 +71,12 @@ nextflow run main.nf \
 # On an HPC cluster (Slurm + Singularity), with a user-supplied cluster config
 nextflow run main.nf \
     -params-file params/params.json \
+    -profile singularity,slurm \
+    -c config/user_slurm.config
+
+# Forcecall entry
+nextflow run main.nf -entry forcecall \
+    -params-file params/params_forcecall.json \
     -profile singularity,slurm \
     -c config/user_slurm.config
 

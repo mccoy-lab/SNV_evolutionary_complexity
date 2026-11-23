@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/mccoy-lab/SNV_evolutionary_complexity/main/analyses/01_data_preprocessing/nextflow_schema.json",
+  "title": "nf-scWGS-pp parameters",
+  "description": "Somatic variant calling from clone-based WGS data",
+  "type": "object",
+  "$defs": {
+    "input_output": {
+      "title": "Input/output options",
+      "type": "object",
+      "required": ["output_folder"],
+      "properties": {
+        "input_folder": { "type": "string", "format": "directory-path", "description": "Directory of per-clone .bam files" },
+        "individual": { "type": "string", "description": "Donor identifier (output sub-folder and file prefix)" },
+        "output_folder": { "type": "string", "format": "directory-path", "description": "Output directory" }
+      }
+    },
+    "reference": {
+      "title": "Reference options",
+      "type": "object",
+      "properties": {
+        "grch37": { "type": ["string", "null"], "format": "file-path", "description": "GRCh37/hg19 reference FASTA" },
+        "grch38": { "type": ["string", "null"], "format": "file-path", "description": "GRCh38/hg38 reference FASTA" },
+        "chain": { "type": ["string", "null"], "format": "file-path", "description": "hg19 to hg38 liftover chain" },
+        "aligned_to": { "type": "string", "enum": ["grch37", "grch38"], "description": "Reference the input BAMs are aligned to" }
+      }
+    },
+    "scatter": {
+      "title": "Scatter/gather options",
+      "type": "object",
+      "properties": {
+        "scatter_count": { "type": "integer", "minimum": 1, "default": 100, "description": "Number of genomic scatter intervals" },
+        "batch_size": { "type": "integer", "minimum": 1, "default": 40, "description": "Clones per batch in the discovery joint-genotyping pass" }
+      }
+    },
+    "forcecall": {
+      "title": "Forcecall entry options",
+      "type": "object",
+      "properties": {
+        "existing_calls": { "type": ["string", "null"], "description": "VCF(s) of existing calls: file, glob or directory (one per clone)" },
+        "existing_calls_filter": { "type": "string", "default": "PASS", "description": "FILTER value(s) to keep" },
+        "existing_calls_build": { "type": ["string", "null"], "enum": ["grch37", "grch38", null], "description": "Build of the existing calls (default: aligned_to). grch37 calls on grch38 BAMs are lifted as sites" },
+        "variant_types": { "type": "string", "default": "snps", "description": "bcftools -v types to genotype, e.g. 'snps' or 'snps,indels'" },
+        "min_callers": { "type": "integer", "minimum": 1, "default": 1, "description": "Keep alleles passing in at least N call sets" },
+        "gga_force_output": { "type": "boolean", "default": true, "description": "Output every given site whatever its QUAL (GenotypeGVCFs --force-output-intervals)" }
+      }
+    },
+    "generic": {
+      "title": "Generic options",
+      "type": "object",
+      "properties": {
+        "help": { "type": "boolean", "default": false, "description": "Print usage and exit" },
+        "version": { "type": "boolean", "default": false, "description": "Print version and exit" }
+      }
+    }
+  },
+  "allOf": [
+    { "$ref": "#/$defs/input_output" },
+    { "$ref": "#/$defs/reference" },
+    { "$ref": "#/$defs/scatter" },
+    { "$ref": "#/$defs/forcecall" },
+    { "$ref": "#/$defs/generic" }
+  ]
+}
