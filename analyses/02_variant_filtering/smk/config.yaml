@@ -18,7 +18,9 @@ resources:
 
 # VQSR on the joint (multiallelic) VCF, one model per donor; non-PASS records are removed.
 # Resource files are downloaded from gatk_bundle_url into resources/gatk_bundle/.
+# enabled: false skips VQSR
 vqsr:
+  enabled: true
   snp:
     annotations: [QD, MQ, MQRankSum, ReadPosRankSum, FS, SOR, DP]   # no InbreedingCoeff: clones are one individual
     max_gaussians: 6

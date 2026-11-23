@@ -79,6 +79,8 @@ DONORS = list(DONOR_CONFIG)
 
 OUT = config["output_dir"]
 GATK_BUNDLE = "resources/gatk_bundle"
+VQSR = config["vqsr"].get("enabled", True)
+FILTER_STEP = "vqsr" if VQSR else "input_filter"
 ASCAT_REFS = "resources/ascat"
 ASCAT_CHROMS = [str(c) for c in range(1, 23)] + ["X"]
 
@@ -418,18 +420,20 @@ rule vqsr_apply:
 
 ## -- Site filter -- ##
 # Drops VQSR non-PASS records and records starting in the site mask; every later step reads these VCFs.
+# With config vqsr.enabled false, reads the joint VCF and drops its own non-PASS records (step input_filter) instead.
 
 rule site_filter:
     input:
-        vcf = rules.vqsr_apply.output.vcf,
-        tbi = rules.vqsr_apply.output.tbi,
+        vcf = rules.vqsr_apply.output.vcf if VQSR else joint_vcf,
+        tbi = rules.vqsr_apply.output.tbi if VQSR else (lambda wc: joint_vcf(wc) + ".tbi"),
         mask = rules.site_mask_bed.output.bed
     output:
         vcf = temp(f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.vcf.gz"),
         tbi = temp(f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.vcf.gz.tbi"),
         ledger = f"{LEDGER}.site_filter.tsv"
     params:
-        ledger = LEDGER_SH
+        ledger = LEDGER_SH,
+        step = FILTER_STEP
     threads: 4
     resources:
         mem_mb = 8000,
@@ -443,11 +447,12 @@ rule site_filter:
         bcftools view -f PASS -T ^{input.mask} --threads {threads} -Oz -o {output.vcf} {input.vcf} 2> {log}
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
 
-        # ledger, steps 0-2: input alleles; removed by VQSR; removed by the site mask (PASS records only); retained
+        # ledger, steps 0-2: input alleles; removed by VQSR (or the joint VCF's own FILTER); removed by the site mask
+        # (PASS records only); retained
         L="bash {params.ledger}"
         {{
             $L {input.vcf} {wildcards.donor} 0 input retained input
-            $L {input.vcf} {wildcards.donor} 1 vqsr removed vqsr -i 'FILTER!="PASS"'
+            $L {input.vcf} {wildcards.donor} 1 {params.step} removed {params.step} -i 'FILTER!="PASS"'
             $L {input.vcf} {wildcards.donor} 2 site_mask removed site_mask -f PASS -T {input.mask}
             $L {output.vcf} {wildcards.donor} 2 site_mask retained .
         }} > {output.ledger} 2>> {log}
@@ -1593,6 +1598,7 @@ rule allele_fates_site_filter:
     params:
         awk = ALLELE_FATES_AWK,
         q = ALLELE_FATES_Q,
+        step = FILTER_STEP,
         tmp = lambda wc, output: output.tsv.replace(".tsv.gz", ".removed.bcf")
     resources:
         mem_mb = 4000,
@@ -1607,9 +1613,10 @@ rule allele_fates_site_filter:
             | bcftools norm -m -any -Ob -o {params.tmp} 2>> {log}
         {{
             bcftools view -T ^{input.mask} -Ou {params.tmp} | bcftools query -f '{params.q}' \\
-                | awk -v step=vqsr -v order=1 -v status=removed -v reason=vqsr -f {params.awk}
+                | awk -v step={params.step} -v order=1 -v status=removed -v reason={params.step} -f {params.awk}
             bcftools view -T {input.mask} -Ou {params.tmp} | bcftools query -f '{params.q}' \\
-                | awk -v step=vqsr_or_site_mask -v order=1 -v status=removed -v reason=vqsr_or_site_mask -f {params.awk}
+                | awk -v step={params.step}_or_site_mask -v order=1 -v status=removed \\
+                      -v reason={params.step}_or_site_mask -f {params.awk}
         }} 2>> {log} | gzip > {output.tsv}
         rm -f {params.tmp}
         """

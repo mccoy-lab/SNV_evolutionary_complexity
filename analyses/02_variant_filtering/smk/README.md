@@ -31,8 +31,8 @@ Every donor in `config.yaml` runs independently. The pipeline also records what 
 ### Pipeline stages
 
 1. **Setup.** Download the 1000 Genomes panel of normals (PON), the 1000G strict accessibility mask, the GATK hg38 VQSR bundle, the ASCAT hg38 references and the UCSC cytobands.
-2. **VQSR** (`rule: vqsr_recalibrate`, `rule: vqsr_apply`). GATK VariantRecalibrator and ApplyVQSR on the joint (multiallelic) VCF.
-3. **Site filter** (`rule: site_filter`). Drops non-PASS VQSR records and records that start in the site mask.
+2. **VQSR** (`rule: vqsr_recalibrate`, `rule: vqsr_apply`). GATK VariantRecalibrator and ApplyVQSR on the joint (multiallelic) VCF. Skipped when `config['vqsr']['enabled']` is `false` (default `true`).
+3. **Site filter** (`rule: site_filter`). Initial removal of non-PASS records and records that start in the site mask. Logged as step `input_filter`.
 4. **Library coverage** (`rule: library_coverage`, `rule: coverage_collect`, `rule: coverage_filter_vcf`).
    - `mosdepth` measures each clone's median depth over the accessible autosomal bases. Clones below `config['coverage']['min_median_depth']` are dropped.
    - Dropped clones, every normal, and any `exclude_libraries` are pruned from the VCF.
@@ -152,7 +152,7 @@ tabix -h results/<donor>/filter_stats/<donor>.allele_fates.tsv.gz chr1:12345-123
 | `snv` | From `rule: snv_filter` on: the SNV the allele was atomized to (`chrom:pos:ref>alt`); otherwise `.` |
 | `step_order`, `step` | The step, numbered as in the filter counts |
 | `status` | `removed`, `retained` (in the phylogenetic input), or `rescued` (added by the [site-wise override](#site-wise-override); the allele is also listed at the step that removed it) |
-| `reason` | The filter: `vqsr`, `vqsr_or_site_mask`, `allele_trim`, `cna_mask`, `non_snv`, a `rule: snv_filter` or read-level flag, `no_clonal_carrier`, `rescue_sites` |
+| `reason` | The filter: `vqsr`, `vqsr_or_site_mask` (`input_filter`, `input_filter_or_site_mask` with VQSR off), `allele_trim`, `cna_mask`, `non_snv`, a `rule: snv_filter` or read-level flag, `no_clonal_carrier`, `rescue_sites` |
 
 Each step's table is also kept (`filter_stats/allele_fates/<donor>.<step>.tsv.gz`).
 
@@ -252,7 +252,7 @@ Each donor's results are in `results/<donor>/`:
 | `filter_stats/sample_qc/<donor>.sample_qc.tsv` | Per clone, in the phylogenetic input: SNV burden, missingness, depth, VAF, nearest clone, coverage, sensitivity, ASCAT, and clonality |
 | `filter_stats/sample_qc/<donor>.nj.nwk` | Neighbour-joining tree of the clones, rooted on `germline` |
 | `filter_stats/sample_qc/<donor>.sample_qc.pdf` | The tree + sample QC metrics |
-| `vqsr/<donor>.{snp,indel}.tranches` | VQSR truth sensitivity, Ti/Tv and variant counts per tranche |
+| `vqsr/<donor>.{snp,indel}.tranches` | VQSR truth sensitivity, Ti/Tv and variant counts per tranche (not written with VQSR off) |
 | `pgermlinepoly/<donor>.pgermlinepoly_em.tsv` | pGermlinePoly EM estimates per chromosome |
 | `coverage/<donor>.library_coverage.tsv` | Per-clone median depth and pass/fail |
 | `ascat/<clone>/`, `cnv/` | ASCAT plots (raw/corrected logR and BAF, segmentation, profile, sunrise), segments, metrics, the fit (`.RData`: `ascat.output`, `qc`), and per-arm CNA calls and mask |
