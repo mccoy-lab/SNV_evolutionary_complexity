@@ -81,6 +81,11 @@ OUT = config["output_dir"]
 GATK_BUNDLE = "resources/gatk_bundle"
 VQSR = config["vqsr"].get("enabled", True)
 FILTER_STEP = "vqsr" if VQSR else "input_filter"
+# FILTER values the site filter keeps: ApplyVQSR writes PASS on every record it accepts, but the raw joint VCF leaves
+# unfiltered records as '.', which bcftools -f PASS would drop
+KEEP_FILTERS = "PASS" if VQSR else ".,PASS"
+# bcftools view option selecting the records the site filter drops on FILTER (the complement of KEEP_FILTERS)
+DROP_FILTERS = """-i 'FILTER!="PASS"'""" if VQSR else """-e 'FILTER="PASS" || FILTER="."'"""
 ASCAT_REFS = "resources/ascat"
 ASCAT_CHROMS = [str(c) for c in range(1, 23)] + ["X"]
 
@@ -433,7 +438,9 @@ rule site_filter:
         ledger = f"{LEDGER}.site_filter.tsv"
     params:
         ledger = LEDGER_SH,
-        step = FILTER_STEP
+        step = FILTER_STEP,
+        keep = KEEP_FILTERS,
+        drop = DROP_FILTERS
     threads: 4
     resources:
         mem_mb = 8000,
@@ -444,16 +451,16 @@ rule site_filter:
         "envs/bcftools.yaml"
     shell:
         """
-        bcftools view -f PASS -T ^{input.mask} --threads {threads} -Oz -o {output.vcf} {input.vcf} 2> {log}
+        bcftools view -f {params.keep} -T ^{input.mask} --threads {threads} -Oz -o {output.vcf} {input.vcf} 2> {log}
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
 
         # ledger, steps 0-2: input alleles; removed by VQSR (or the joint VCF's own FILTER); removed by the site mask
-        # (PASS records only); retained
+        # (kept-FILTER records only); retained
         L="bash {params.ledger}"
         {{
             $L {input.vcf} {wildcards.donor} 0 input retained input
-            $L {input.vcf} {wildcards.donor} 1 {params.step} removed {params.step} -i 'FILTER!="PASS"'
-            $L {input.vcf} {wildcards.donor} 2 site_mask removed site_mask -f PASS -T {input.mask}
+            $L {input.vcf} {wildcards.donor} 1 {params.step} removed {params.step} {params.drop}
+            $L {input.vcf} {wildcards.donor} 2 site_mask removed site_mask -f {params.keep} -T {input.mask}
             $L {output.vcf} {wildcards.donor} 2 site_mask retained .
         }} > {output.ledger} 2>> {log}
         """
