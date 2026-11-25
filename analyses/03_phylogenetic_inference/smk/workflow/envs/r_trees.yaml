@@ -1,0 +1,7 @@
+name: phylo_r_trees
+channels:
+  - conda-forge
+dependencies:
+  - r-base
+  - r-ape
+  - r-phangorn

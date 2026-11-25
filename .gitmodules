@@ -1,3 +1,9 @@
 [submodule "analyses/03_phylogenetic_inference/cellphy"]
 	path = analyses/03_phylogenetic_inference/cellphy
 	url = https://github.com/amkozlov/cellphy.git
+[submodule "analyses/03_phylogenetic_inference/mpboot"]
+	path = analyses/03_phylogenetic_inference/mpboot
+	url = https://github.com/diepthihoang/mpboot.git
+[submodule "analyses/03_phylogenetic_inference/raxml-ng"]
+	path = analyses/03_phylogenetic_inference/raxml-ng
+	url = https://github.com/amkozlov/raxml-ng.git

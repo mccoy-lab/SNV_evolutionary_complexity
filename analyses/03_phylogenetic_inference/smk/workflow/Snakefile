@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+
+"""
+TITLE:
+    Phylogenetic inference for hematopoietic clone data
+
+USAGE:
+    snakemake --configfile config.yaml --profile /path/to/profile_dir/ -p # slurm
+    snakemake --configfile config.yaml --use-conda --cores 16 -p # local
+"""
+
+#--- IMPORTS ---#
+import csv
+import os
+import pathlib
+import re
+
+#--- CONFIGURATION ---#
+shell.executable("/bin/bash")
+shell.prefix("set -euo pipefail;")
+
+pathlib.Path("logs/").mkdir(parents=True, exist_ok=True)
+
+#--- FUNCTIONS ---#
+SEXES = {"M": "M", "F": "F", "auto": "auto", "": "auto"}
+
+# Sample sheet (input.sample_sheet): donor -> {vcf, sex}. CSV with donor, vcf and optional sex; '#' lines skipped
+def load_sample_sheet(path):
+    donors = {}
+    with open(path, newline="") as fh:
+        rows = csv.DictReader(line for line in fh if line.strip() and not line.lstrip().startswith("#"))
+        if missing := {"donor", "vcf"} - set(rows.fieldnames or []):
+            raise ValueError(f"sample_sheet: {path} has no column {', '.join(sorted(missing))}")
+        for r in rows:
+            where = f"sample_sheet {path} row {rows.line_num}"
+            donor, vcf, sex = ((r.get(k) or "").strip() for k in ("donor", "vcf", "sex"))
+            if not donor or not vcf:
+                raise ValueError(f"{where}: donor and vcf must be set")
+            if donor in donors:
+                raise ValueError(f"{where}: donor '{donor}' appears more than once")
+            if sex not in SEXES:
+                raise ValueError(f"{where}: sex must be M, F, auto or blank")
+            donors[donor] = {"vcf": vcf, "sex": SEXES[sex]}
+    return donors
+
+# Input directory (input.input_dir): every {input_dir}/{donor}/{donor}.vcf.gz, sex inferred
+def scan_input_dir(path):
+    if not os.path.isdir(path):
+        raise ValueError(f"input_dir: {path} is not a directory")
+    donors = {}
+    for donor in sorted(os.listdir(path)):
+        vcf = os.path.join(path, donor, f"{donor}.vcf.gz")
+        if os.path.isfile(vcf):
+            donors[donor] = {"vcf": vcf, "sex": "auto"}
+    return donors
+
+INPUT = config["input"]
+if bool(INPUT.get("sample_sheet")) == bool(INPUT.get("input_dir")):
+    raise ValueError("set exactly one of input.sample_sheet and input.input_dir")
+SAMPLES = load_sample_sheet(INPUT["sample_sheet"]) if INPUT.get("sample_sheet") else scan_input_dir(INPUT["input_dir"])
+if not SAMPLES:
+    raise ValueError("no donors found in the input")
+if config.get("donors"):
+    if unknown := set(config["donors"]) - set(SAMPLES):
+        raise ValueError(f"donors not in the input: {', '.join(sorted(unknown))}")
+    SAMPLES = {d: v for d, v in SAMPLES.items() if d in config["donors"]}
+if bad := [d for d in SAMPLES if not re.fullmatch(r"[A-Za-z0-9_.-]+", d)]:
+    raise ValueError(f"donor names may only contain letters, digits, '_', '.', '-': {', '.join(bad)}")
+DONORS = list(SAMPLES)
+
+OUT = config["output_dir"]
+OUTGROUP = config["outgroup"]
+CP = config["cellphy"]
+MPB = config["mpboot"]
+RAXML = os.path.abspath(CP["raxml"])
+MPBOOT_BIN = "resources/bin/mpboot"
+TT = config["tree_test"]
+SITELH_BIN = "resources/bin/raxml-ng"     # current RAxML-NG, for per-site log-likelihoods only
+METHODS = ["ml", "mp"]
+
+if not os.access(RAXML, os.X_OK):
+    raise ValueError(f"cellphy.raxml: {RAXML} is not executable; run: git submodule update --init analyses/03_phylogenetic_inference/cellphy")
+
+wildcard_constraints:
+    donor = "|".join(map(re.escape, DONORS)),
+    method = "|".join(METHODS)
+
+def input_vcf(wc):
+    return SAMPLES[wc.donor]["vcf"]
+
+# Prefixes of RAxML-NG and MPBoot outputs
+ML_PREFIX = f"{OUT}/{{donor}}/ml/{{donor}}.ml"
+MP_PREFIX = f"{OUT}/{{donor}}/mp/{{donor}}.mp"
+MPBOOT_PREFIX = f"{OUT}/{{donor}}/mp/{{donor}}.mpboot"
+
+#--- RULES ---#
+rule all:
+    input:
+        expand(f"{OUT}/{{donor}}/trees/{{donor}}.{{method}}.pruned.nwk", donor=DONORS, method=METHODS),
+        expand(f"{OUT}/{{donor}}/trees/{{donor}}.{{method}}.rooted.nwk", donor=DONORS, method=METHODS),
+        f"{OUT}/summary/tree_comparison.tsv"
+
+## -- setup -- ##
+
+rule build_mpboot:
+# Build MPBoot from the pinned submodule
+    input:
+        cmake = os.path.join(MPB["source"], "CMakeLists.txt")
+    output:
+        MPBOOT_BIN
+    params:
+        script = f"{workflow.basedir}/scripts/build_mpboot.sh",
+        src = MPB["source"],
+        build = "resources/mpboot_build",
+        simd = MPB["simd"]
+    threads: 4
+    resources:
+        mem_mb = 4000,
+        runtime = 60
+    log:
+        "logs/build_mpboot.log"
+    conda:
+        "envs/mpboot_build.yaml"
+    shell:
+        """
+        THREADS={threads} bash {params.script} {params.src} {params.build} {params.simd} {output} > {log} 2>&1
+        """
+
+rule build_raxml_ng:
+# Build current RAxML-NG with VCF support from the pinned submodule (per-site log-likelihoods for the tree tests)
+    input:
+        cmake = os.path.join(TT["raxml_ng_source"], "CMakeLists.txt")
+    output:
+        SITELH_BIN
+    params:
+        script = f"{workflow.basedir}/scripts/build_raxml_ng.sh",
+        src = TT["raxml_ng_source"],
+        build = "resources/raxml_ng_build"
+    threads: 4
+    resources:
+        mem_mb = 8000,
+        runtime = 60
+    log:
+        "logs/build_raxml_ng.log"
+    conda:
+        "envs/raxml_ng.yaml"
+    shell:
+        """
+        THREADS={threads} bash {params.script} {params.src} {params.build} {output} > {log} 2>&1
+        """
+
+## -- arm 1: CellPhy ML search -- ##
+
+rule cellphy_ml:
+# ML tree search + bootstraps under GT10 on the genotype likelihoods (as `cellphy.sh FULL -a`, with a fixed seed)
+    input:
+        vcf = input_vcf
+    output:
+        best = f"{ML_PREFIX}.raxml.bestTree",
+        model = f"{ML_PREFIX}.raxml.bestModel",
+        fbp = f"{ML_PREFIX}.raxml.supportFBP",
+        tbe = f"{ML_PREFIX}.raxml.supportTBE",
+        log = f"{ML_PREFIX}.raxml.log"
+    params:
+        prefix = ML_PREFIX,
+        model = CP["model"],
+        bs_trees = lambda wc: CP["bs_trees"],   # function, so the braces in autoMRE{N} are not read as a wildcard
+        bs_metric = CP["bs_metric"],
+        seed = CP["seed"]
+    threads: CP["threads"]
+    resources:
+        mem_mb = 16000,
+        runtime = lambda wc, attempt: 2880 * attempt
+    log:
+        "logs/cellphy_ml/{donor}.log"
+    shell:
+        """
+        {RAXML} --all \\
+            --msa {input.vcf} --msa-format vcf --model {params.model} \\
+            --bs-trees '{params.bs_trees}' --bs-metric {params.bs_metric} \\
+            --prefix {params.prefix} --seed {params.seed} \\
+            --threads {threads} --force perf_threads --redo > {log} 2>&1
+        """
+
+## -- arm 2: MPBoot topology, CellPhy branch lengths -- ##
+
+rule vcf_to_alignment:
+# Binary character alignment with Sequoia's VAF genotype calls (A = absent, T = present, ? = ambiguous or no reads)
+    input:
+        vcf = input_vcf
+    output:
+        phy = f"{OUT}/{{donor}}/mp/{{donor}}.binary.phy",
+        stats = f"{OUT}/{{donor}}/mp/{{donor}}.binary.sample_counts.tsv"
+    params:
+        script = f"{workflow.basedir}/scripts/vcf_to_phylip.py",
+        sex = lambda wc: SAMPLES[wc.donor]["sex"],
+        vaf_absent = config["alignment"]["vaf_absent"],
+        vaf_present = config["alignment"]["vaf_present"]
+    resources:
+        mem_mb = 8000,
+        runtime = 60
+    log:
+        "logs/vcf_to_alignment/{donor}.log"
+    conda:
+        "envs/bcftools.yaml"
+    shell:
+        """
+        bcftools query -H -f '%CHROM\\t%POS\\t%ALT[\\t%AD:%DP]\\n' {input.vcf} 2> {log} \\
+            | python {params.script} --sex {params.sex} \\
+                --vaf-absent {params.vaf_absent} --vaf-present {params.vaf_present} \\
+                --out {output.phy} --stats {output.stats} 2>> {log}
+        """
+
+rule mpboot:
+# Maximum-parsimony tree search with ultrafast parsimony bootstrap (as Sequoia: -bb, otherwise MPBoot defaults)
+    input:
+        phy = rules.vcf_to_alignment.output.phy,
+        bin = MPBOOT_BIN
+    output:
+        tree = f"{MPBOOT_PREFIX}.treefile",       # best MP tree, bootstrap support as node labels
+        topology = f"{MPBOOT_PREFIX}.topology.nwk",  # the same tree without support, for RAxML-NG
+        contree = f"{MPBOOT_PREFIX}.contree",
+        splits = f"{MPBOOT_PREFIX}.splits.nex",
+        log = f"{MPBOOT_PREFIX}.log"
+    params:
+        prefix = MPBOOT_PREFIX,
+        numstop = f"-numstop {MPB['numstop']}" if MPB.get("numstop") else ""
+    resources:
+        mem_mb = 16000,
+        runtime = lambda wc, attempt: 2880 * attempt
+    log:
+        "logs/mpboot/{donor}.log"
+    shell:
+        """
+        {input.bin} -s {input.phy} -st DNA -pre {params.prefix} -seed {MPB[seed]} -bb {MPB[bb]} \\
+            -numpars {MPB[numpars]} -toppars {MPB[toppars]} -numcand {MPB[numcand]} \\
+            -spr_rad {MPB[spr_rad]} \\
+            -ratchet_iter {MPB[ratchet_iter]} -ratchet_wgt {MPB[ratchet_wgt]} -ratchet_percent {MPB[ratchet_percent]} \\
+            {params.numstop} > {log} 2>&1
+        sed -E 's/\\)[0-9.]+/)/g' {output.tree} > {output.topology}
+        """
+
+rule cellphy_mp:
+# GT10 model parameters and branch lengths on the fixed MPBoot topology
+    input:
+        vcf = input_vcf,
+        tree = rules.mpboot.output.topology
+    output:
+        best = f"{MP_PREFIX}.raxml.bestTree",
+        model = f"{MP_PREFIX}.raxml.bestModel",
+        log = f"{MP_PREFIX}.raxml.log"
+    params:
+        prefix = MP_PREFIX,
+        model = CP["model"],
+        seed = CP["seed"]
+    threads: CP["threads"]
+    resources:
+        mem_mb = 16000,
+        runtime = lambda wc, attempt: 240 * attempt
+    log:
+        "logs/cellphy_mp/{donor}.log"
+    shell:
+        """
+        {RAXML} --evaluate \\
+            --msa {input.vcf} --msa-format vcf --model {params.model} \\
+            --tree {input.tree} \\
+            --prefix {params.prefix} --seed {params.seed} \\
+            --threads {threads} --force perf_threads --redo > {log} 2>&1
+        """
+
+## -- both arms -- ##
+
+# Final tree (branch lengths) and the tree carrying its bootstrap support, per method
+FINAL_TREE = {"ml": rules.cellphy_ml.output.best, "mp": rules.cellphy_mp.output.best}
+SUPPORT_TREE = {"ml": rules.cellphy_ml.output.fbp, "mp": rules.mpboot.output.tree}
+
+rule root_and_prune:
+# Add bootstrap support (ml: RAxML-NG FBP; mp: MPBoot), root on the outgroup, then drop it
+    input:
+        tree = lambda wc: expand(FINAL_TREE[wc.method], donor=wc.donor),
+        support = lambda wc: expand(SUPPORT_TREE[wc.method], donor=wc.donor)
+    output:
+        rooted = f"{OUT}/{{donor}}/trees/{{donor}}.{{method}}.rooted.nwk",
+        pruned = f"{OUT}/{{donor}}/trees/{{donor}}.{{method}}.pruned.nwk"
+    params:
+        script = f"{workflow.basedir}/scripts/root_and_prune.R"
+    log:
+        "logs/root_and_prune/{donor}.{method}.log"
+    conda:
+        "envs/r_trees.yaml"
+    shell:
+        """
+        Rscript {params.script} {input.tree} {input.support} {OUTGROUP} {output.rooted} {output.pruned} > {log} 2>&1
+        """
+
+rule site_lnl:
+# Per-site log-likelihoods of one final topology for the KH/SH tests.
+    input:
+        vcf = input_vcf,
+        tree = lambda wc: expand(FINAL_TREE[wc.method], donor=wc.donor),
+        bin = SITELH_BIN
+    output:
+        sitelh = f"{OUT}/{{donor}}/tree_test/{{donor}}.{{method}}.raxml.siteLH",
+        model = f"{OUT}/{{donor}}/tree_test/{{donor}}.{{method}}.raxml.bestModel",
+        log = f"{OUT}/{{donor}}/tree_test/{{donor}}.{{method}}.raxml.log"
+    params:
+        prefix = f"{OUT}/{{donor}}/tree_test/{{donor}}.{{method}}",
+        model = CP["model"],
+        seed = CP["seed"]
+    threads: CP["threads"]
+    resources:
+        mem_mb = 16000,
+        runtime = lambda wc, attempt: 240 * attempt
+    log:
+        "logs/site_lnl/{donor}.{method}.log"
+    conda:
+        "envs/raxml_ng.yaml"
+    shell:
+        """
+        {input.bin} --sitelh \\
+            --msa {input.vcf} --msa-format vcf --model {params.model} \\
+            --tree {input.tree} \\
+            --prefix {params.prefix} --seed {params.seed} \\
+            --threads {threads} --redo > {log} 2>&1
+        """
+
+rule compare_trees:
+# KH/SH tests, log-likelihood, tree length, parsimony score and RF distance of the two trees
+    input:
+        phy = rules.vcf_to_alignment.output.phy,
+        ml_tree = rules.cellphy_ml.output.best,
+        ml_log = rules.cellphy_ml.output.log,
+        mp_tree = rules.cellphy_mp.output.best,
+        mp_log = rules.cellphy_mp.output.log,
+        mpboot_log = rules.mpboot.output.log,
+        ml_sitelh = expand(rules.site_lnl.output.sitelh, method="ml", allow_missing=True),
+        mp_sitelh = expand(rules.site_lnl.output.sitelh, method="mp", allow_missing=True)
+    output:
+        f"{OUT}/{{donor}}/trees/{{donor}}.tree_comparison.tsv"
+    params:
+        script = f"{workflow.basedir}/scripts/compare_trees.R",
+        reps = TT["rell_reps"],
+        seed = TT["seed"]
+    log:
+        "logs/compare_trees/{donor}.log"
+    conda:
+        "envs/r_trees.yaml"
+    shell:
+        """
+        Rscript {params.script} {wildcards.donor} {input.phy} {input.ml_tree} {input.ml_log} \\
+            {input.mp_tree} {input.mp_log} {input.mpboot_log} \\
+            {input.ml_sitelh} {input.mp_sitelh} {params.reps} {params.seed} {output} > {log} 2>&1
+        """
+
+rule tree_summary:
+# One row per donor
+    input:
+        expand(rules.compare_trees.output[0], donor=DONORS)
+    output:
+        f"{OUT}/summary/tree_comparison.tsv"
+    shell:
+        """
+        awk 'FNR > 1 || NR == 1' {input} > {output}
+        """

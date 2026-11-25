@@ -1,0 +1,7 @@
+name: phylo_mpboot_build
+channels:
+  - conda-forge
+dependencies:
+  - cmake
+  - make
+  - cxx-compiler

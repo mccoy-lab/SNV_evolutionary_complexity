@@ -1,0 +1,13 @@
+name: phylo_raxml_ng
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - cmake
+  - make
+  - c-compiler
+  - cxx-compiler
+  - htslib
+  - gmp
+  - bison
+  - flex
