@@ -20,7 +20,7 @@ resources:
 # Resource files are downloaded from gatk_bundle_url into resources/gatk_bundle/.
 # enabled: false skips VQSR
 vqsr:
-  enabled: true
+  enabled: false
   snp:
     annotations: [QD, MQ, MQRankSum, ReadPosRankSum, FS, SOR, DP]   # no InbreedingCoeff: clones are one individual
     max_gaussians: 6
