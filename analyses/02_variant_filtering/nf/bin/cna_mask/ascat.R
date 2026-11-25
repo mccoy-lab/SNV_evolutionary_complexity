@@ -14,10 +14,10 @@
 #   --alleles-prefix P --loci-prefix P --gc F --rt F --outdir D --segments F --metrics F --rdata F
 # R output and messages (ASCAT prints progress with both) go to stdout/stderr, which Nextflow keeps in the task log
 suppressPackageStartupMessages({ library(ASCAT); library(data.table); library(jsonlite) })
-a <- commandArgs(trailingOnly = TRUE)
+argv <- commandArgs(trailingOnly = TRUE)
 arg <- function(name, default = NULL) {
-  i <- match(paste0("--", name), a)
-  if (is.na(i)) default else a[i + 1]
+  i <- match(paste0("--", name), argv)
+  if (is.na(i)) default else argv[i + 1]
 }
 
 ## inputs from the rule
