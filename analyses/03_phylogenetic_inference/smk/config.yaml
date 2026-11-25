@@ -1,5 +1,7 @@
 # Input: one bgzipped VCF per donor with per-clone GT:AD:DP:PL, and an outgroup sample that is 0/0 at every site
-# (e.g. component 02's {donor}.grch38.snv_pass.synthetic_germline.vcf.gz). 
+# (e.g. component 02's {donor}.grch38.snv_pass.synthetic_germline.vcf.gz). Set exactly one of:
+#   sample_sheet: CSV with donor, vcf and optional sex (see samples.example.csv)
+#   input_dir:    {input_dir}/{donor}/{donor}.vcf.gz; sex is inferred
 input:
   sample_sheet: null
   input_dir: null

@@ -4,4 +4,5 @@ channels:
 dependencies:
   - cmake
   - make
-  - cxx-compiler
+  - c-compiler =1.11      # GCC 14.2 on linux-64
+  - cxx-compiler =1.11

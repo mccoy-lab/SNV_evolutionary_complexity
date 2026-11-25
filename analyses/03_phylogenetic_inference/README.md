@@ -130,8 +130,11 @@ Use the pruned trees with the VCF without the synthetic germline (`{donor}.grch3
 
 ### Running
 
+All commands run from `smk/`, because the config, the submodule paths (`../cellphy`, `../mpboot`, `../raxml-ng`) and `resources/` are all relative to it:
+
 ```bash
-mamba env create -f smk/smk9.yaml   # snakemake + executor plugins
+cd analyses/03_phylogenetic_inference/smk
+mamba env create -f smk9.yaml   # snakemake + executor plugins
 conda activate smk9
 ```
 

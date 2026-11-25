@@ -9,7 +9,7 @@
 #   simd:       sse4 or avx (MPBoot's IQTREE_FLAGS). avx needs an AVX-capable CPU on every node that runs it
 #   out_binary: where the built executable is copied
 #
-# Uses the compilers on PATH (conda's cxx-compiler in envs/mpboot_build.yaml).
+# Uses the compilers on PATH (conda's pinned GCC in envs/mpboot_build.yaml).
 
 set -euo pipefail
 
@@ -39,6 +39,7 @@ cd "$build"
 cmake "$src" \
     -DIQTREE_FLAGS="$simd" \
     -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_FLAGS="-std=gnu17 -fpermissive" \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5   # MPBoot's CMakeLists predates CMake 4
 make -j "${THREADS:-4}"
 
