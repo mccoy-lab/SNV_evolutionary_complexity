@@ -89,6 +89,18 @@ DROP_FILTERS = """-i 'FILTER!="PASS"'""" if VQSR else """-e 'FILTER="PASS" || FI
 ASCAT_REFS = "resources/ascat"
 ASCAT_CHROMS = [str(c) for c in range(1, 23)] + ["X"]
 
+# Site mask base (config site_masks.base):
+#   strict: everything outside the 1000G strict mask's accessible regions
+#   giab:   the GIAB low-mappability + segmental duplication regions, and every contig other than chr1-22, X, Y
+# Files built from the mask carry the base in their name in giab mode, so the two never overwrite each other
+# (strict-mode paths are unchanged).
+SITE_MASK = config["site_masks"].get("base", "strict")
+if SITE_MASK not in ("strict", "giab"):
+    raise ValueError(f"site_masks.base must be strict or giab, not {SITE_MASK!r}")
+MASK_SUFFIX = "" if SITE_MASK == "strict" else f".{SITE_MASK}"
+ASCAT_LOCI = f"{ASCAT_REFS}/loci_masked" + ("" if SITE_MASK == "strict" else f"_{SITE_MASK}")
+GIAB_MASK = "resources/giab/GRCh38_alllowmapandsegdupregions.bed.gz"
+
 # Filter counts: per-step tables of what each filtering step removes (see rule filter_counts)
 FILTER_STATS = f"{OUT}/{{donor}}/filter_stats"
 LEDGER = f"{FILTER_STATS}/filter_counts/{{donor}}"
@@ -198,6 +210,7 @@ localrules:
     all,
     download_1kgp_pon,
     download_1kgp_strict_mask,
+    download_giab_mask,
     download_gatk_bundle,
     download_ascat_refs,
     site_mask_bed,
@@ -256,6 +269,17 @@ rule download_1kgp_strict_mask:
         wget -O - {params.url} | gzip > {output.bed}
         """
 
+rule download_giab_mask:
+# GIAB GRCh38 genome stratification: union of low-mappability and segmental duplication regions (regions to exclude)
+    output:
+        bed = GIAB_MASK
+    params:
+        url = config["resources"]["giab_mask_url"]
+    shell:
+        """
+        wget -O {output.bed} {params.url}
+        """
+
 rule download_gatk_bundle:
 # VQSR training/truth resources (and their indexes) from the GATK hg38 bundle; predownload on discovery
     output:
@@ -290,15 +314,20 @@ rule download_ascat_refs:
         """
 
 rule site_mask_bed:
-# Everything outside the strict mask's accessible regions, over every contig in the VCF header (contigs
-# the mask does not cover are masked whole), plus any extra BEDs from config; sites in these regions
-# are never used. Contig lengths come from the first donor's joint VCF; all donors share the reference.
+# Everything outside the accessible intervals, over every contig in the VCF header (contigs with no accessible
+# interval are masked whole), plus the regions to exclude; sites in these regions are never used. Accessible
+# intervals: the 1000G strict mask (site_masks.base strict) or whole chr1-22, X, Y (giab). Regions to exclude: the
+# GIAB low-mappability + segdup BED (giab) and any extra BEDs from config. Contig lengths come from the first
+# donor's joint VCF; all donors share the reference.
     input:
-        accessible = rules.download_1kgp_strict_mask.output.bed,
+        accessible = rules.download_1kgp_strict_mask.output.bed if SITE_MASK == "strict" else [],
+        giab = GIAB_MASK if SITE_MASK == "giab" else [],
         vcf = config["vcfs"]["joint"].format(vcf_dir=donor_config(DONORS[0])["vcf_dir"], donor=DONORS[0]),
         extra = config["site_masks"]["extra_beds"]
     output:
-        bed = "results/site_mask.bed"
+        bed = f"results/site_mask{MASK_SUFFIX}.bed"
+    params:
+        base = SITE_MASK
     conda:
         "envs/bcftools.yaml"
     shell:
@@ -306,8 +335,12 @@ rule site_mask_bed:
         # contig lengths (name, length) from the VCF header, in header order
         bcftools view -h {input.vcf} \\
             | sed -n 's/^##contig=<ID=\\([^,>]*\\),.*length=\\([0-9]*\\).*/\\1\\t\\2/p' > {output.bed}.genome
-        # complement of the accessible intervals
-        gzip -cdf {input.accessible} | awk '!/^#/' | cut -f1-3 | sort -k1,1 -k2,2n \\
+        # accessible intervals: the strict mask, or the primary chromosomes as whole contigs
+        if [ "{params.base}" = strict ]; then
+            gzip -cdf {input.accessible} | awk '!/^#/' | cut -f1-3
+        else
+            awk -v OFS='\\t' '$1 ~ /^chr([1-9]|1[0-9]|2[0-2]|X|Y)$/ {{ print $1, 0, $2 }}' {output.bed}.genome
+        fi | sort -k1,1 -k2,2n \\
             | awk -F '\\t' -v OFS='\\t' '
                 # first file (genome): contig lengths and header order
                 NR == FNR {{ len[$1] = $2; order[++n] = $1; next }}
@@ -323,8 +356,8 @@ rule site_mask_bed:
                     if (c != "" && e < len[c]) print c, e, len[c]
                     for (i = 1; i <= n; i++) if (!(order[i] in seen)) print order[i], 0, len[order[i]]
                 }}' {output.bed}.genome - > {output.bed}.tmp
-        # add any extra BEDs (first three columns)
-        extra=({input.extra})
+        # add the regions to exclude: the GIAB BED (giab only) and any extra BEDs (first three columns)
+        extra=({input.giab} {input.extra})
         {{ cat {output.bed}.tmp; for f in ${{extra[@]+"${{extra[@]}}"}}; do gzip -cdf "$f" | awk '!/^#/' | cut -f1-3; done; }} \\
             | sort -k1,1 -k2,2n > {output.bed}
         rm {output.bed}.genome {output.bed}.tmp
@@ -473,7 +506,7 @@ rule coverage_accessible:
         vcf = rules.site_mask_bed.input.vcf,
         mask = rules.site_mask_bed.output.bed
     output:
-        bed = "results/coverage_accessible.bed"
+        bed = f"results/coverage_accessible{MASK_SUFFIX}.bed"
     conda:
         "envs/coverage.yaml"
     shell:
@@ -602,12 +635,12 @@ rule ascat_loci:
         loci = rules.download_ascat_refs.output.loci,
         mask = rules.site_mask_bed.output.bed
     output:
-        loci = expand(f"{ASCAT_REFS}/loci_masked/G1000_loci_hg38_chr{{chrom}}.txt", chrom=ASCAT_CHROMS),
-        summary = f"{ASCAT_REFS}/loci_masked/summary.tsv"
+        loci = expand(f"{ASCAT_LOCI}/G1000_loci_hg38_chr{{chrom}}.txt", chrom=ASCAT_CHROMS),
+        summary = f"{ASCAT_LOCI}/summary.tsv"
     params:
         chroms = ASCAT_CHROMS,
         src = f"{ASCAT_REFS}/G1000_loci_WGS_hg38/G1000_loci_hg38_chr",
-        dst = f"{ASCAT_REFS}/loci_masked/G1000_loci_hg38_chr"
+        dst = f"{ASCAT_LOCI}/G1000_loci_hg38_chr"
     conda:
         "envs/ascat.yaml"
     shell:
@@ -722,7 +755,7 @@ rule ascat_allele_counts:
                              chrom=ASCAT_CHROMS, allow_missing=True))
     params:
         chroms = ASCAT_CHROMS,
-        loci = f"{ASCAT_REFS}/loci_masked/G1000_loci_hg38_chr",
+        loci = f"{ASCAT_LOCI}/G1000_loci_hg38_chr",
         out = lambda wc: f"{OUT}/{wc.donor}/ascat/allele_counts/{wc.sample}_alleleFrequencies_chr",
         min_base_qual = config["ascat"]["min_base_qual"],
         min_map_qual = config["ascat"]["min_map_qual"]
@@ -790,7 +823,7 @@ rule ascat:
         tumour_bam = lambda wc: bam_path(wc.donor, wc.sample),
         normal_bam = lambda wc: ",".join(bam_path(wc.donor, n) for n in ascat_settings(wc.donor)["normal_samples"]),
         alleles_prefix = f"{ASCAT_REFS}/G1000_alleles_WGS_hg38/G1000_alleles_hg38_chr",
-        loci_prefix = f"{ASCAT_REFS}/loci_masked/G1000_loci_hg38_chr"
+        loci_prefix = f"{ASCAT_LOCI}/G1000_loci_hg38_chr"
     resources:
         mem_mb = 16000,
         runtime = lambda wc, attempt: 120 * attempt
