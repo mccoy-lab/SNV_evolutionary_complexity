@@ -31,7 +31,7 @@ Every donor in `config.yaml` runs independently. The pipeline also records what 
 ### Pipeline stages
 
 1. **Setup.** Download the 1000 Genomes panel of normals (PON), the 1000G strict accessibility mask, the GATK hg38 VQSR bundle, the ASCAT hg38 references and the UCSC cytobands.
-2. **VQSR** (`rule: vqsr_recalibrate`, `rule: vqsr_apply`). GATK VariantRecalibrator and ApplyVQSR on the joint (multiallelic) VCF. Skipped when `config['vqsr']['enabled']` is `false` (default `true`).
+2. **VQSR** (`rule: vqsr_recalibrate`, `rule: vqsr_apply`). GATK VariantRecalibrator and ApplyVQSR on the joint (multiallelic) VCF. Skipped when `config['vqsr']['enabled']` is `false`, as it is in the shipped `config.yaml`; set it to `true` to run VQSR.
 3. **Site filter** (`rule: site_filter`). Initial removal of non-PASS records and records that start in the site mask. Logged as step `input_filter`.
 4. **Library coverage** (`rule: library_coverage`, `rule: coverage_collect`, `rule: coverage_filter_vcf`).
    - `mosdepth` measures each clone's median depth over the accessible autosomal bases. Clones below `config['coverage']['min_median_depth']` are dropped.
