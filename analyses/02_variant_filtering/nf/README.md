@@ -29,9 +29,11 @@ Every donor in the manifest runs independently. The pipeline also records what e
 
 ### Pipeline stages
 
-1. **Setup** (`prep_resources`). Download the 1000 Genomes panel of normals (PON), the 1000G strict accessibility mask, the GATK hg38 VQSR bundle, the ASCAT hg38 references and the UCSC cytobands.
-2. **VQSR** (`VQSR_RECALIBRATE`, `VQSR_APPLY`). GATK VariantRecalibrator and ApplyVQSR on the joint (multiallelic) VCF.
-3. **Site filter** (`SITE_FILTER`). Drops non-PASS VQSR records and records that start in the site mask.
+1. **Setup** (`prep_resources`). Download the 1000 Genomes panel of normals (PON), the site mask (the GIAB GRCh38 low-mappability + segmental duplication regions, or the 1000G strict accessibility mask; `site_mask_base`), the GATK hg38 VQSR bundle (only with `vqsr_enabled`), the ASCAT hg38 references and the UCSC cytobands.
+2. **VQSR** (`VQSR_RECALIBRATE`, `VQSR_APPLY`). GATK VariantRecalibrator and ApplyVQSR on the joint (multiallelic) VCF. Skipped when `vqsr_enabled` is `false`, the default; set it to `true` to run VQSR.
+3. **Site filter** (`SITE_FILTER`). Drops non-PASS VQSR records and records that start in the site mask. With VQSR off, it reads the joint VCF and drops its own non-PASS records, keeping unfiltered (`.`) ones (ledger step `input_filter`).
+   - **Site mask** (`SITE_MASK_BED`). With `site_mask_base` `giab` (default), the GIAB v3.6 GRCh38 low-mappability + segmental duplication regions, plus every contig other than chr1–22, X and Y (~10% of the primary chromosomes). With `strict`, everything outside the 1000G strict mask's accessible regions (~26%). Any `site_mask_extra_beds` are added to either.
+   - The same mask sets the bases the coverage filter measures depth over and the loci ASCAT uses, so changing `site_mask_base` reruns nearly everything. The mask is published as `resources/site_mask.giab.bed` in `giab` mode (`site_mask.bed` in `strict` mode).
 4. **Library coverage** (`LIBRARY_COVERAGE`, `COVERAGE_COLLECT`, `COVERAGE_FILTER_VCF`).
    - `mosdepth` measures each clone's median depth over the accessible autosomal bases. Clones below `coverage_min_median_depth` are dropped.
    - Dropped clones, every normal, and any `exclude_libraries` are pruned from the VCF.
@@ -113,13 +115,21 @@ All thresholds are the `read_filter_*` parameters (`nextflow.config`); a thresho
 
 | FILTER | Flags an allele when | Default |
 |---|---|---|
-| `few_mut_reads` | fewer than `min_mut_reads` mutant reads (too few for the medians) | 5 |
+| `few_mut_reads` | fewer than `min_mut_reads` mutant reads (too few for the medians); a number, or `auto` (below) | `auto` |
 | `asmd` | the median alignment-score deficit of mutant reads is $>$ `max_as_deficit` (ASMD $\ge$ 140) | 11 |
 | `clpm` | the median soft-clipped bases of mutant reads is $>$ `max_clip_median` (CLPM = 0) | 0 |
 | `mut_mapq` | the median MAPQ of mutant reads is $<$ `min_mut_mapq` (CaVEMan MQ uses the mean); reads below `min_read_mapq` are already not counted | off |
 | `read_end` | the median distance of the mutant base from the nearer read end is $<$ `min_pos_median` (CaVEMan RP) | off |
 | `low_bq` | the share of mutant bases with base quality $\ge$ 25 is $<$ `min_bq25_frac` (CaVEMan DTH); always passes while `min_base_qual` $\ge$ 25 | off |
 | `strand` | at alleles with $\ge$ `strand_min_reads` mutant reads, the minor strand has $<$ `strand_min_frac` of them | 5 reads, 0.1 |
+
+With `read_filter_min_mut_reads` set to `auto`, each donor gets its own threshold from its depth and its noise:
+
+- **Real private SNVs** are modelled from the donor's shared autosomal alleles that no other read-level flag removes. Depth is measured directly from reads (per carrier), and mutant reads are binomial at the donor's median VAF. Applying `snv_filter_carrier_min_alt` and `snv_filter_vaf_present` gives the expected distribution of mutant reads for a real private SNV.
+- **Observed private SNVs** are counted by their mutant reads. Their high-read tail, where noise is rare, sets the number of real private SNVs. At each lower read count, precision is the expected real count divided by the observed count.
+- **The threshold** is the lowest read count at which precision stays at or above `read_filter_min_mut_reads_precision` (0.5), kept within `read_filter_min_mut_reads_floor` (3) and `read_filter_min_mut_reads_ceiling`. With fewer than 100 shared alleles to calibrate on, the floor is used.
+
+The threshold as applied, and its calibration, are in `read_filter/<donor>.read_filter_settings.json`.
 
 The flags that are off are still measured, and `read_filter_plots.pdf` shows their distributions, to help choose thresholds. The `AS` deficit assumes BWA alignments with `AS` tags; alleles whose mutant reads have no `AS` tag are not tested by `asmd`.
 
@@ -145,13 +155,26 @@ tabix -h results/<donor>/filter_stats/<donor>.allele_fates.tsv.gz chr1:12345-123
 | `snv` | From `SNV_FILTER` on: the SNV the allele was atomized to (`chrom:pos:ref>alt`); otherwise `.` |
 | `step_order`, `step` | The step, numbered as in the filter counts |
 | `status` | `removed`, `retained` (in the phylogenetic input), or `rescued` (added by the [site-wise override](#site-wise-override); the allele is also listed at the step that removed it) |
-| `reason` | The filter: `vqsr`, `vqsr_or_site_mask`, `allele_trim`, `cna_mask`, `non_snv`, a `SNV_FILTER` or read-level flag, `no_clonal_carrier`, `RESCUE_SITES` |
+| `reason` | The filter: `vqsr`, `vqsr_or_site_mask` (`input_filter`, `input_filter_or_site_mask` with VQSR off), `allele_trim`, `cna_mask`, `non_snv`, a `SNV_FILTER` or read-level flag, `no_clonal_carrier`, `RESCUE_SITES` |
 
 Each step's table is also kept (`filter_stats/allele_fates/<donor>.<step>.tsv.gz`).
 
 #### Sample QC
 
 `SAMPLE_QC` summarises each clone and draws a neighbour-joining tree (Hamming distance) to spot outlier clones. It reads the phylogenetic input (`phylo/<donor>.grch38.snv_pass.vcf.gz`: PASS SNVs, clonal clones only). Nothing is removed; it only reports. Each scored metric gets a z-score within the donor's set of clones. 
+
+#### Filter summary
+
+`FILTER_SUMMARY` puts every donor's filtering outcomes in one place, after all donors have finished. Donors are grouped by the manifest's `dataset`, and each dataset also gets a total row (donor `all`). The outputs are in `results/filter_summary/`:
+
+| File | Contents |
+|---|---|
+| `filter_steps.tsv` | Per donor and step: SNV alleles entering, removed (in all and by reason) and retained, as counts and as a share of the alleles entering the step |
+| `flag_summary.tsv` | Per donor, for each `SNV_FILTER` and `READ_FILTER` flag: alleles flagged, and flagged by that flag only, as counts and as a share of the alleles the filter tested (flags overlap) |
+| `read_filter_thresholds.tsv` | Per donor: `read_filter_min_mut_reads` as applied, and its calibration when set to `auto` |
+| `clone_fates.tsv` | Per sample: removed before filtering (`normal`, `excluded`, `coverage`), or kept and then `clonal`, `non_clonal` or `too_few_sites` |
+| `clone_qc.tsv` | Per clone: the `SAMPLE_QC` table of every donor (without z-scores) |
+| `filter_summary.pdf` | One page each: removal at each step (% of its input), the flags (% tested), sample fates, the read-filter thresholds and their expected sensitivity, and per-clone burden and QC by donor |
 
 ### Inputs
 
@@ -165,7 +188,10 @@ All parameters have defaults in `nextflow.config`; runtime values go in a JSON p
 | `output_folder` | Results directory |
 | `RESCUE_SITES` | Optional TSV of SNV alleles to add to the phylogenetic input, regardless of filtering outcomes (see [Site-wise override](#site-wise-override)) |
 | `resources_dir` | Where resources live (default `resources/` of the pipeline). Missing files are downloaded there once; files already in place are not downloaded again |
+| `vqsr_enabled` | Run VQSR (default `false`: the site filter uses the joint VCF's own FILTER) |
 | `vqsr_resources` | CSV of the VQSR training/truth resources (default `params/vqsr_resources.csv`) |
+| `site_mask_base` | Site mask: `giab` (default) or `strict` (see [Pipeline stages](#pipeline-stages)) |
+| `site_mask_extra_beds` | Extra BEDs of regions to exclude, added to the site mask (default none) |
 
 #### Donor manifest
 
@@ -220,6 +246,7 @@ Each donor's results are in `results/<donor>/`:
 | `read_filter/<donor>.grch38.read_filter.vcf.gz` | The `SNV_FILTER` PASS alleles, soft-masked by the read-level flags in `FILTER`; its PASS alleles are the input to clonality and the phylogenetic input |
 | `read_filter/<donor>.read_metrics.tsv.gz` | The per-allele mutant-read metrics behind each read-level flag |
 | `read_filter/<donor>.read_filter_summary.tsv` | Alleles flagged by each read-level flag |
+| `read_filter/<donor>.read_filter_settings.json` | The read-level settings as applied, with the donor's `min_mut_reads` and its calibration |
 | `read_filter/<donor>.read_filter_plots.pdf` | One panel per read-level flag: histogram of its metric, stacked by allele fate; plus mutant vs REF alignment-score deficit |
 | `phylo/<donor>.grch38.snv_pass.vcf.gz` | **Input to CellPhy and SCM:** one record per PASS SNV site, multiallelic where several ALTs pass, clonal clones only |
 | `phylo/<donor>.grch38.snv_pass.synthetic_germline.vcf.gz` | The phylogenetic input plus a `SYNTHETIC_GERMLINE` sample (`0/0` at every site), to root the CellPhy tree |
@@ -234,16 +261,18 @@ Each donor's results are in `results/<donor>/`:
 | `filter_stats/sample_qc/<donor>.sample_qc.tsv` | Per clone, in the phylogenetic input: SNV burden, missingness, depth, VAF, nearest clone, coverage, sensitivity, ASCAT, and clonality |
 | `filter_stats/sample_qc/<donor>.nj.nwk` | Neighbour-joining tree of the clones, rooted on `germline` |
 | `filter_stats/sample_qc/<donor>.sample_qc.pdf` | The tree + sample QC metrics |
-| `vqsr/<donor>.{snp,indel}.tranches` | VQSR truth sensitivity, Ti/Tv and variant counts per tranche |
+| `vqsr/<donor>.{snp,indel}.tranches` | VQSR truth sensitivity, Ti/Tv and variant counts per tranche (not written with VQSR off) |
 | `pgermlinepoly/<donor>.pgermlinepoly_em.tsv` | pGermlinePoly EM estimates per chromosome |
 | `coverage/<donor>.library_coverage.tsv` | Per-clone median depth and pass/fail |
 | `ascat/<clone>/`, `cnv/` | ASCAT plots (raw/corrected logR and BAF, segmentation, profile, sunrise), segments, metrics, the fit (`.RData`: `ascat.output`, `qc`), and per-arm CNA calls and mask |
+
+Across donors, `results/filter_summary/` has the [filter summary](#filter-summary).
 
 Logs are in `logs/<step>/`.
 
 ### Running
 
-Resources (1000G panel of normals and strict mask, GATK bundle, ASCAT references, cytobands) are downloaded into `resources_dir` the first time. On a cluster whose compute nodes have no internet access, download them first on the login node (the entry only runs the downloads), then run the pipeline:
+Resources (1000G panel of normals, the site mask of `site_mask_base`, GATK bundle (with `vqsr_enabled`), ASCAT references, cytobands) are downloaded into `resources_dir` the first time. On a cluster whose compute nodes have no internet access, download them first on the login node (the entry only runs the downloads), then run the pipeline:
 
 ```bash
 nextflow run main.nf -entry resources -params-file params/params.json -profile conda
@@ -289,7 +318,7 @@ Each process has a label that selects its environment. With `-profile conda` the
 | `ascat` | `alleleCounter` + `ASCAT` |
 | `pgermlinepoly` | `pGermlinePoly` (pip install from a pinned git commit), the SNV filter and the phylogenetic input |
 | `read_filter` | The read-level filter (`pysam`, `cyvcf2`) |
-| `sample_qc` | The per-clone QC summary and NJ tree (`cyvcf2`, `matplotlib`, `biopython`) |
+| `sample_qc` | The per-clone QC summary and NJ tree, and the filter summary across donors (`cyvcf2`, `matplotlib`, `biopython`) |
 | `plot` | The alluvial plot and the clonality mixture model (`ggplot2`, `ggalluvial`, `cowplot`, `colorspace`) |
 
 ### Scripts
@@ -315,6 +344,7 @@ Scripts are in `bin/<subworkflow>/`. All take command-line arguments.
 | `filter_stats/filter_ledger.py` | Collects the per-step tables into the filter counts and sample fates |
 | `filter_stats/allele_fates_rows.awk` | Formats the allele fate rows of each step |
 | `filter_stats/plot_filter_alluvial.R` | Draws the filter counts as an alluvial plot |
+| `filter_stats/filter_summary.py` | Tables and plots of filtering outcomes across donors, grouped by dataset |
 
 ### Process graph
 
@@ -325,6 +355,7 @@ flowchart TB
     subgraph downloads [Resources]
         direction LR
         download_1kgp_strict_mask
+        download_giab_mask
         download_gatk_bundle
         download_ascat_refs
         download_cytoband
@@ -332,6 +363,7 @@ flowchart TB
     end
 
     download_1kgp_strict_mask --> site_mask_bed
+    download_giab_mask --> site_mask_bed
     download_gatk_bundle --> vqsr_recalibrate
     vqsr_recalibrate --> vqsr_apply
     vqsr_apply --> site_filter
@@ -387,6 +419,10 @@ flowchart TB
     read_filter -.-> filter_counts
     phylo_input -.-> filter_counts
     filter_counts --> filter_counts_plot
+    filter_counts --> filter_summary
+    snv_filter --> filter_summary
+    read_filter --> filter_summary
+    sample_qc --> filter_summary
     fate_steps[[allele_fates_*]] --> allele_fates
     site_filter -.-> fate_steps
     coverage_filter_vcf -.-> fate_steps
@@ -408,5 +444,6 @@ flowchart TB
     read_filter --> phylo_input
     cna_mask_vcf --> phylo_input
     phylo_input --> synthetic_germline
+    phylo_input --> sample_qc
     rescue_sites --> phylo_input
 ```

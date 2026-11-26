@@ -58,7 +58,7 @@ workflow snv_filter {
                 .join(SNV_FILTER.out.ledger, by: 0)
         )
 
-        READ_FILTER_PLOT(READ_FILTER.out.stats)
+        READ_FILTER_PLOT(READ_FILTER.out.stats.join(READ_FILTER.out.settings, by: 0))
 
     emit:
         sf_vcf          = SNV_FILTER.out.vcf              // val(meta), path(vcf), path(tbi)
@@ -66,6 +66,9 @@ workflow snv_filter {
         sensitivity     = SNV_FILTER.out.sensitivity      // val(meta), path(sensitivity.tsv)
         rf_vcf          = READ_FILTER.out.vcf             // val(meta), path(vcf), path(tbi)
         rf_ledger       = READ_FILTER.out.ledger          // val(meta), path(ledger)
+        sf_summary      = SNV_FILTER.out.summary          // val(meta), path(snv_filter_summary.tsv)
+        rf_summary      = READ_FILTER.out.summary         // val(meta), path(read_filter_summary.tsv)
+        rf_settings     = READ_FILTER.out.settings        // val(meta), path(read_filter_settings.json)
 
 }
 

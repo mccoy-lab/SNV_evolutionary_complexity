@@ -53,28 +53,37 @@
         },
         "strict_mask_url": {
           "type": "string",
-          "default": "https:",
-          "description": "ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/working/20160622_genome_mask_GRCh38/StrictMask/20160622.allChr.mask.bed\""
+          "default": "https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/working/20160622_genome_mask_GRCh38/StrictMask/20160622.allChr.mask.bed"
         },
         "tgp_pon_url": {
           "type": "string",
-          "default": "https:",
-          "description": "storage.googleapis.com/gatk-best-practices/somatic-hg38\""
+          "default": "https://storage.googleapis.com/gatk-best-practices/somatic-hg38"
         },
         "gatk_bundle_url": {
           "type": "string",
-          "default": "https:",
-          "description": "storage.googleapis.com/gcp-public-data--broad-references/hg38/v0\""
+          "default": "https://storage.googleapis.com/gcp-public-data--broad-references/hg38/v0"
         },
         "ascat_refs_url": {
           "type": "string",
-          "default": "https:",
-          "description": "zenodo.org/records/14008443/files\""
+          "default": "https://zenodo.org/records/14008443/files"
+        },
+        "giab_mask_url": {
+          "type": "string",
+          "default": "https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/genome-stratifications/v3.6/GRCh38@all/Union/GRCh38_alllowmapandsegdupregions.bed.gz",
+          "description": "GIAB v3.6 low-mappability + segdup regions (to exclude)"
         },
         "cytoband_url": {
           "type": "string",
-          "default": "https:",
-          "description": "hgdownload.soe.ucsc.edu/goldenPath/hg38/database/cytoBand.txt.gz\""
+          "default": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/cytoBand.txt.gz"
+        },
+        "site_mask_base": {
+          "type": "string",
+          "enum": [
+            "giab",
+            "strict"
+          ],
+          "default": "giab",
+          "description": "Site mask: giab (GIAB low-mappability + segdup regions, and contigs other than chr1-22, X, Y) or strict (outside the 1000G strict mask)"
         },
         "site_mask_extra_beds": {
           "type": "array",
@@ -90,6 +99,11 @@
       "title": "VQSR",
       "type": "object",
       "properties": {
+        "vqsr_enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Run VQSR; false keeps the joint VCF's PASS and unfiltered records"
+        },
         "vqsr_resources": {
           "type": "string"
         },
@@ -397,8 +411,37 @@
           "default": 25
         },
         "read_filter_min_mut_reads": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "string",
+              "enum": [
+                "auto"
+              ]
+            }
+          ],
+          "default": "auto",
+          "description": "Mutant reads needed (few_mut_reads): a number, or auto (set per donor from its depth and noise)"
+        },
+        "read_filter_min_mut_reads_precision": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.5
+        },
+        "read_filter_min_mut_reads_floor": {
           "type": "integer",
-          "default": 5
+          "minimum": 0,
+          "default": 3
+        },
+        "read_filter_min_mut_reads_ceiling": {
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "read_filter_max_as_deficit": {
           "type": "integer",

@@ -114,7 +114,7 @@ workflow {
     // Resources: downloads, site mask, accessible bases, ASCAT loci, chromosome arms
     prep_resources(ch_donor.map { meta, vcf, tbi -> vcf }.first())
 
-    // VQSR, then drop non-PASS records and records in the site mask
+    // VQSR (if enabled), then drop non-PASS records and records in the site mask
     site_filter(ch_donor, prep_resources.out.bundle, prep_resources.out.site_mask)
 
     // Library coverage; remove failing clones, normals and excluded libraries
@@ -167,7 +167,7 @@ workflow {
         cna_mask.out.summary
     )
 
-    // What each step removed
+    // What each step removed, per donor and across donors
     filter_stats(
         ch_donor,
         prep_resources.out.site_mask,
@@ -185,7 +185,11 @@ workflow {
         snv_filter.out.sf_ledger,
         snv_filter.out.rf_ledger,
         phylo.out.ledger,
-        phylo.out.report
+        phylo.out.report,
+        snv_filter.out.sf_summary,
+        snv_filter.out.rf_summary,
+        snv_filter.out.rf_settings,
+        phylo.out.qc
     )
 
 }

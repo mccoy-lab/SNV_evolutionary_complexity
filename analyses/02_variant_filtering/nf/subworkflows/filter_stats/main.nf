@@ -12,13 +12,15 @@ include { ALLELE_FATES_SNV_FILTER }       from "./modules/allele_fates_steps.nf"
 include { ALLELE_FATES_READ_FILTER }      from "./modules/allele_fates_steps.nf"
 include { ALLELE_FATES_CLONALITY }        from "./modules/allele_fates_steps.nf"
 include { ALLELE_FATES }                  from "./modules/allele_fates.nf"
+include { FILTER_SUMMARY }                from "./modules/filter_summary.nf"
 
 
 //
 
 
 //----------------------------------------------------------------------------//
-// filter_stats subworkflow: what each filtering step removes, in counts (with an alluvial plot) and allele by allele
+// filter_stats subworkflow: what each filtering step removes, in counts (with an alluvial plot) and allele by allele,
+// then a summary across every donor
 //----------------------------------------------------------------------------//
 
 workflow filter_stats {
@@ -41,6 +43,10 @@ workflow filter_stats {
         ch_ledger_rf
         ch_ledger_clonality
         ch_rescue_report    // val(meta), path(rescue_report.tsv)
+        ch_sf_summary       // val(meta), path(snv_filter_summary.tsv)
+        ch_rf_summary       // val(meta), path(read_filter_summary.tsv)
+        ch_rf_settings      // val(meta), path(read_filter_settings.json)
+        ch_sample_qc        // val(meta), path(sample_qc.tsv), path(nj.nwk), path(sample_qc.pdf)
 
     main:
 
@@ -78,9 +84,22 @@ workflow filter_stats {
 
         ALLELE_FATES(ch_fates)
 
+        // Summary across donors, once every donor is done: one list per input, in donor order
+        ch_summary_in = FILTER_COUNTS.out.ledger
+            .join(FILTER_COUNTS.out.fates, by: 0)
+            .join(ch_sf_summary, by: 0)
+            .join(ch_rf_summary, by: 0)
+            .join(ch_rf_settings, by: 0)
+            .join(ch_sample_qc.map { meta, tsv, nwk, pdf -> tuple(meta, tsv) }, by: 0)
+            .toSortedList { a, b -> a[0].donor <=> b[0].donor }
+            .map { rows -> tuple(*(0..<rows[0].size()).collect { i -> rows.collect { it[i] } }) }
+
+        FILTER_SUMMARY(ch_summary_in)
+
     emit:
         counts = FILTER_COUNTS.out.ledger
         fates  = ALLELE_FATES.out.tsv
+        summary = FILTER_SUMMARY.out.pdf
 
 }
 

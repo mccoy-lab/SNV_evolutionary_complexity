@@ -49,4 +49,6 @@ for d in d1 d2; do
         [ -e "$work/results/$d/$f" ] || { echo "MISSING: results/$d/$f" >&2; exit 1; }
     done
 done
+[ -e "$work/results/resources/site_mask.giab.bed" ] || { echo "MISSING: results/resources/site_mask.giab.bed" >&2; exit 1; }
+[ -e "$work/results/filter_summary/filter_summary.pdf" ] || { echo "MISSING: results/filter_summary/filter_summary.pdf" >&2; exit 1; }
 echo "OK: stub run of 2 donors complete"

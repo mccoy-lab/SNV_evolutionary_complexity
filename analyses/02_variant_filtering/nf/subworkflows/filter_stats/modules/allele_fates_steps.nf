@@ -17,16 +17,17 @@ process ALLELE_FATES_SITE_FILTER {
     tuple val(meta), path("${meta.donor}.site_filter.tsv.gz"), emit: tsv
 
     script:
-    def q   = '%CHROM\\t%POS\\t%REF\\t%ALT\\t%FILTER\\t.\\t.\\n'
-    def awk = "${projectDir}/bin/filter_stats/allele_fates_rows.awk"
+    def q    = '%CHROM\\t%POS\\t%REF\\t%ALT\\t%FILTER\\t.\\t.\\n'
+    def awk  = "${projectDir}/bin/filter_stats/allele_fates_rows.awk"
+    def step = params.vqsr_enabled ? 'vqsr' : 'input_filter'
     """
     bcftools isec -C -c none -w1 -Ou ${joint} ${vcf} \\
         | bcftools norm -m -any -Ob -o removed.bcf
     {
         bcftools view -T ^${mask} -Ou removed.bcf | bcftools query -f '${q}' \\
-            | awk -v step=vqsr -v order=1 -v status=removed -v reason=vqsr -f ${awk}
+            | awk -v step=${step} -v order=1 -v status=removed -v reason=${step} -f ${awk}
         bcftools view -T ${mask} -Ou removed.bcf | bcftools query -f '${q}' \\
-            | awk -v step=vqsr_or_site_mask -v order=1 -v status=removed -v reason=vqsr_or_site_mask -f ${awk}
+            | awk -v step=${step}_or_site_mask -v order=1 -v status=removed -v reason=${step}_or_site_mask -f ${awk}
     } | gzip > ${meta.donor}.site_filter.tsv.gz
     rm -f removed.bcf
     """

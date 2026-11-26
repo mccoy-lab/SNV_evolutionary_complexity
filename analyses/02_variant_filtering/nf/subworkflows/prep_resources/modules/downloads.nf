@@ -54,6 +54,30 @@ process DOWNLOAD_1KGP_STRICT_MASK {
 
 //
 
+process DOWNLOAD_GIAB_MASK {
+
+    // GIAB GRCh38 genome stratification: union of low-mappability and segmental duplication regions (to exclude)
+    label 'download'
+    storeDir "${params.resources_dir}/giab"
+
+    output:
+    path("GRCh38_alllowmapandsegdupregions.bed.gz"), emit: bed
+
+    script:
+    """
+    curl -fL --retry 3 -o GRCh38_alllowmapandsegdupregions.bed.gz '${params.giab_mask_url}'
+    """
+
+    stub:
+    """
+    touch GRCh38_alllowmapandsegdupregions.bed.gz
+    """
+
+}
+
+
+//
+
 process DOWNLOAD_GATK_BUNDLE {
 
     // One bundle file per task (VQSR training/truth resources and their indexes)
