@@ -79,6 +79,13 @@ DONORS = list(DONOR_CONFIG)
 
 OUT = config["output_dir"]
 GATK_BUNDLE = "resources/gatk_bundle"
+VQSR = config["vqsr"].get("enabled", True)
+FILTER_STEP = "vqsr" if VQSR else "input_filter"
+# FILTER values the site filter keeps: ApplyVQSR writes PASS on every record it accepts, but the raw joint VCF leaves
+# unfiltered records as '.', which bcftools -f PASS would drop
+KEEP_FILTERS = "PASS" if VQSR else ".,PASS"
+# bcftools view option selecting the records the site filter drops on FILTER (the complement of KEEP_FILTERS)
+DROP_FILTERS = """-i 'FILTER!="PASS"'""" if VQSR else """-e 'FILTER="PASS" || FILTER="."'"""
 ASCAT_REFS = "resources/ascat"
 ASCAT_CHROMS = [str(c) for c in range(1, 23)] + ["X"]
 
@@ -218,7 +225,8 @@ rule all:
         expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.vcf.gz", donor=DONORS),
         expand(f"{OUT}/{{donor}}/phylo/{{donor}}.grch38.snv_pass.synthetic_germline.vcf.gz", donor=DONORS),
         expand(f"{OUT}/{{donor}}/filter_stats/{{donor}}.allele_fates.tsv.gz", donor=DONORS),
-        expand(f"{FILTER_STATS}/sample_qc/{{donor}}.sample_qc.pdf", donor=DONORS)
+        expand(f"{FILTER_STATS}/sample_qc/{{donor}}.sample_qc.pdf", donor=DONORS),
+        f"{OUT}/filter_summary/filter_summary.pdf"
 
 ## -- setup -- ##
 
@@ -417,18 +425,22 @@ rule vqsr_apply:
 
 ## -- Site filter -- ##
 # Drops VQSR non-PASS records and records starting in the site mask; every later step reads these VCFs.
+# With config vqsr.enabled false, reads the joint VCF and drops its own non-PASS records (step input_filter) instead.
 
 rule site_filter:
     input:
-        vcf = rules.vqsr_apply.output.vcf,
-        tbi = rules.vqsr_apply.output.tbi,
+        vcf = rules.vqsr_apply.output.vcf if VQSR else joint_vcf,
+        tbi = rules.vqsr_apply.output.tbi if VQSR else (lambda wc: joint_vcf(wc) + ".tbi"),
         mask = rules.site_mask_bed.output.bed
     output:
         vcf = temp(f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.vcf.gz"),
         tbi = temp(f"{OUT}/{{donor}}/site_filter/{{donor}}.grch38.site_filter.vcf.gz.tbi"),
         ledger = f"{LEDGER}.site_filter.tsv"
     params:
-        ledger = LEDGER_SH
+        ledger = LEDGER_SH,
+        step = FILTER_STEP,
+        keep = KEEP_FILTERS,
+        drop = DROP_FILTERS
     threads: 4
     resources:
         mem_mb = 8000,
@@ -439,15 +451,16 @@ rule site_filter:
         "envs/bcftools.yaml"
     shell:
         """
-        bcftools view -f PASS -T ^{input.mask} --threads {threads} -Oz -o {output.vcf} {input.vcf} 2> {log}
+        bcftools view -f {params.keep} -T ^{input.mask} --threads {threads} -Oz -o {output.vcf} {input.vcf} 2> {log}
         bcftools index --tbi --threads {threads} {output.vcf} 2>> {log}
 
-        # ledger, steps 0-2: input alleles; removed by VQSR; removed by the site mask (PASS records only); retained
+        # ledger, steps 0-2: input alleles; removed by VQSR (or the joint VCF's own FILTER); removed by the site mask
+        # (kept-FILTER records only); retained
         L="bash {params.ledger}"
         {{
             $L {input.vcf} {wildcards.donor} 0 input retained input
-            $L {input.vcf} {wildcards.donor} 1 vqsr removed vqsr -i 'FILTER!="PASS"'
-            $L {input.vcf} {wildcards.donor} 2 site_mask removed site_mask -f PASS -T {input.mask}
+            $L {input.vcf} {wildcards.donor} 1 {params.step} removed {params.step} {params.drop}
+            $L {input.vcf} {wildcards.donor} 2 site_mask removed site_mask -f {params.keep} -T {input.mask}
             $L {output.vcf} {wildcards.donor} 2 site_mask retained .
         }} > {output.ledger} 2>> {log}
         """
@@ -1295,10 +1308,12 @@ rule read_filter:
         tbi = f"{OUT}/{{donor}}/read_filter/{{donor}}.grch38.read_filter.vcf.gz.tbi",
         stats = f"{OUT}/{{donor}}/read_filter/{{donor}}.read_metrics.tsv.gz",
         summary = f"{OUT}/{{donor}}/read_filter/{{donor}}.read_filter_summary.tsv",
-        ledger = f"{LEDGER}.read_filter.tsv"
+        ledger = f"{LEDGER}.read_filter.tsv",
+        settings = f"{OUT}/{{donor}}/read_filter/{{donor}}.read_filter_settings.json"
     params:
         script = f"{workflow.basedir}/scripts/read_filter.py",
-        settings = json.dumps(config["read_filter"])
+        settings = json.dumps({**config["read_filter"],
+                               **{k: config["snv_filter"][k] for k in ("carrier_min_alt", "vaf_present")}})
     resources:
         mem_mb = 8000,
         runtime = lambda wc, attempt: 60 * attempt
@@ -1312,7 +1327,8 @@ rule read_filter:
         step=$(awk -F '\\t' '$2 + 0 > m {{ m = $2 + 0 }} END {{ print m + 1 }}' {input.sf_ledger})
         python {params.script} apply --vcf {input.vcf} --chunks {input.chunks} --params '{params.settings}' \\
             --out {output.vcf} --stats {output.stats} --summary {output.summary} \\
-            --ledger {output.ledger} --donor {wildcards.donor} --ledger-step $step 2> {log}
+            --settings-out {output.settings} --ledger {output.ledger} --donor {wildcards.donor} \\
+            --ledger-step $step 2> {log}
         bcftools index --tbi {output.vcf} 2>> {log}
         cat {output.summary} >> {log}
         """
@@ -1320,12 +1336,12 @@ rule read_filter:
 rule read_filter_plot:
 # One panel per read-level flag: distribution of its metric, stacked by allele fate, with the threshold
     input:
-        stats = rules.read_filter.output.stats
+        stats = rules.read_filter.output.stats,
+        settings = rules.read_filter.output.settings       # as applied, with the donor's min_mut_reads
     output:
         pdf = f"{OUT}/{{donor}}/read_filter/{{donor}}.read_filter_plots.pdf"
     params:
-        script = f"{workflow.basedir}/scripts/plot_read_filter.R",
-        settings = json.dumps(config["read_filter"])
+        script = f"{workflow.basedir}/scripts/plot_read_filter.R"
     log:
         "logs/read_filter/{donor}.plot.log"
     conda:
@@ -1334,7 +1350,7 @@ rule read_filter_plot:
         mem_mb = 8000
     shell:
         """
-        Rscript {params.script} {input.stats} '{params.settings}' {output.pdf} &> {log}
+        Rscript {params.script} {input.stats} "$(cat {input.settings})" {output.pdf} &> {log}
         """
 
 ## -- Clonality -- ##
@@ -1589,6 +1605,7 @@ rule allele_fates_site_filter:
     params:
         awk = ALLELE_FATES_AWK,
         q = ALLELE_FATES_Q,
+        step = FILTER_STEP,
         tmp = lambda wc, output: output.tsv.replace(".tsv.gz", ".removed.bcf")
     resources:
         mem_mb = 4000,
@@ -1603,9 +1620,10 @@ rule allele_fates_site_filter:
             | bcftools norm -m -any -Ob -o {params.tmp} 2>> {log}
         {{
             bcftools view -T ^{input.mask} -Ou {params.tmp} | bcftools query -f '{params.q}' \\
-                | awk -v step=vqsr -v order=1 -v status=removed -v reason=vqsr -f {params.awk}
+                | awk -v step={params.step} -v order=1 -v status=removed -v reason={params.step} -f {params.awk}
             bcftools view -T {input.mask} -Ou {params.tmp} | bcftools query -f '{params.q}' \\
-                | awk -v step=vqsr_or_site_mask -v order=1 -v status=removed -v reason=vqsr_or_site_mask -f {params.awk}
+                | awk -v step={params.step}_or_site_mask -v order=1 -v status=removed \\
+                      -v reason={params.step}_or_site_mask -f {params.awk}
         }} 2>> {log} | gzip > {output.tsv}
         rm -f {params.tmp}
         """
@@ -1774,4 +1792,47 @@ rule allele_fates:
         # alleles per step and status
         gzip -dc {output.tsv} | awk -F '\\t' 'NR > 1 {{ n[$7 "\\t" $8 "\\t" $9]++ }} END {{ for (k in n) print k "\\t" n[k] }}' \\
             | sort -k1,1n > {log}
+        """
+
+## -- Filter summary across donors -- ##
+
+FILTER_SUMMARY = f"{OUT}/filter_summary"
+
+def per_donor(path):
+    # one file per donor, in DONORS order
+    return expand(path, donor=DONORS)
+
+rule filter_summary:
+# Filtering outcomes across every donor 
+    input:
+        ledger = per_donor(rules.filter_counts.output.ledger),
+        fates = per_donor(rules.filter_counts.output.fates),
+        snv_summary = per_donor(rules.snv_filter.output.summary),
+        read_summary = per_donor(rules.read_filter.output.summary),
+        read_settings = per_donor(rules.read_filter.output.settings),
+        sample_qc = per_donor(rules.sample_qc.output.tsv)
+    output:
+        steps = f"{FILTER_SUMMARY}/filter_steps.tsv",
+        flags = f"{FILTER_SUMMARY}/flag_summary.tsv",
+        thresholds = f"{FILTER_SUMMARY}/read_filter_thresholds.tsv",
+        clone_fates = f"{FILTER_SUMMARY}/clone_fates.tsv",
+        clone_qc = f"{FILTER_SUMMARY}/clone_qc.tsv",
+        pdf = f"{FILTER_SUMMARY}/filter_summary.pdf"
+    params:
+        script = f"{workflow.basedir}/scripts/filter_summary.py",
+        donors = json.dumps([{"donor": d, "dataset": donor_config(d)["dataset"]} for d in DONORS])
+    resources:
+        mem_mb = 4000
+    log:
+        "logs/filter_summary.log"
+    conda:
+        "envs/filter_summary.yaml"
+    shell:
+        """
+        python {params.script} --donors '{params.donors}' \\
+            --ledger {input.ledger} --fates {input.fates} \\
+            --snv-summary {input.snv_summary} --read-summary {input.read_summary} \\
+            --read-settings {input.read_settings} --sample-qc {input.sample_qc} \\
+            --out-steps {output.steps} --out-flags {output.flags} --out-thresholds {output.thresholds} \\
+            --out-clone-fates {output.clone_fates} --out-clone-qc {output.clone_qc} --out-pdf {output.pdf} &> {log}
         """
