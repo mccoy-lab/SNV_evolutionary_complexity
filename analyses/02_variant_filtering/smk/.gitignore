@@ -2,4 +2,4 @@ profile/
 .snakemake/
 logs/
 resources/
-results_novqsr/
+results*/
