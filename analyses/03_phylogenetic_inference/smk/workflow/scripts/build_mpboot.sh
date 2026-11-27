@@ -51,4 +51,6 @@ bin=mpboot
 cd - > /dev/null
 mkdir -p "$(dirname "$out")"
 cp "$build/$bin" "$out"
-"$out" -h 2>&1 | head -1
+# Print the version line. `|| true`: under pipefail, head closing the pipe early (SIGPIPE) or a non-zero exit from
+# `-h` would otherwise fail the rule after a successful build
+{ "$out" -h 2>&1 || true; } | head -1

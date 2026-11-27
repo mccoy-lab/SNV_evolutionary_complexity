@@ -37,4 +37,5 @@ make -j "${THREADS:-4}"
 cd - > /dev/null
 mkdir -p "$(dirname "$out")"
 cp "$build/bin/raxml-ng" "$out"
-"$out" --version | head -2
+# Print the version. `|| true`: under pipefail, head closing the pipe early (SIGPIPE) would otherwise fail the rule
+{ "$out" --version 2>&1 || true; } | head -2
