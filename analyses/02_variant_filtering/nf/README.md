@@ -332,7 +332,7 @@ Scripts are in `bin/<subworkflow>/`. All take command-line arguments.
 | `cna_mask/ascat.R` | Runs an `ASCAT` fit for one clone and annotates its segments |
 | `cna_mask/arm_cna.py` | Calls arm-level and whole-chromosome CNAs and writes the mask BED |
 | `germline/pgp_config.py` | Writes the per-donor config of pGermlinePoly |
-| `germline/zero_missing_ad.awk`, `restore_missing_ad.awk` | Zero missing AD for `pGermlinePoly`, then set it back to missing |
+| `germline/zero_missing_ad.awk`, `restore_missing_ad.awk` | Zero missing AD for `pGermlinePoly` (adding AD to records whose FORMAT lost it, flagged `PGP_AD_ADDED`), then set it back to missing |
 | `snv_filter/snv_filter.py` | The site-wise SNV filter: `stats` (per chromosome) and `apply` (per donor) |
 | `snv_filter/plot_snv_filter.R` | Plots the effect of each SNV filter from the per-site statistics |
 | `snv_filter/read_filter.py` | The read-level filter: `metrics` (per chromosome, from the BAMs) and `apply` (per donor) |
