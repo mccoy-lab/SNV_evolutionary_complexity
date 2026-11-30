@@ -13,17 +13,37 @@ def splitList(String value) {
     return (value ?: '').split(';').collect { it.trim() }.findAll { it }
 }
 
-// Fill a path template: {vcf_dir}, {bam_dir}, {donor}, {sample}
+// Fill a path template: {vcf_dir}, {bam_dir}, {donor}
 def fillTemplate(String template, Map values) {
     def out = template
     values.each { k, v -> out = out.replace("{${k}}".toString(), v.toString()) }
     return out
 }
 
-// Absolute BAM path of one library of a donor
+// Every .bam file under a donor's BAM folder (searched recursively)
+def bamFiles(Map meta) {
+    def dir = file(fillTemplate(params.bam_folder, [bam_dir: meta.bam_dir, donor: meta.donor])).toAbsolutePath()
+    if (!java.nio.file.Files.isDirectory(dir)) error "BAM folder of ${meta.donor} not found: ${dir}"
+    def stream = java.nio.file.Files.walk(dir)
+    try {
+        return stream.iterator().toList().findAll { java.nio.file.Files.isRegularFile(it) && it.fileName.toString().endsWith('.bam') }
+    }
+    finally {
+        stream.close()
+    }
+}
+
+// Absolute BAM path of one library of a donor: the one .bam file under the donor's BAM folder whose name holds the
+// sample name as a whole word (not followed or preceded by a letter or digit, so A1 does not match A10.bam).
+// <sample>.bam wins over other matches. No match, or several, is an error.
 def bamPath(Map meta, String sample) {
-    def p = fillTemplate(params.bams, [bam_dir: meta.bam_dir, donor: meta.donor, sample: sample])
-    return file(p).toAbsolutePath().toString()
+    def bams  = bamFiles(meta)
+    def exact = bams.findAll { it.fileName.toString() == "${sample}.bam".toString() }
+    def q     = java.util.regex.Pattern.quote(sample)
+    def hits  = exact ?: bams.findAll { it.fileName.toString() ==~ /(.*[^A-Za-z0-9])?${q}([^A-Za-z0-9].*)?\.bam/ }
+    if (!hits) error "no BAM of ${sample} (donor ${meta.donor}) under ${params.bam_folder}"
+    if (hits.size() > 1) error "several BAMs of ${sample} (donor ${meta.donor}): ${hits.collect { it.toString() }.sort().join(', ')}"
+    return hits[0].toString()
 }
 
 // Existing BAM index (<bam>.bai or <name>.bai next to the BAM), or '' if there is none

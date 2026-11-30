@@ -2,7 +2,7 @@
 
     "manifest"        : "/path/to/SNV_evolutionary_complexity/analyses/02_variant_filtering/nf/params/manifest.csv",
     "vcf_joint"       : "{vcf_dir}/{donor}/{donor}.grch38.vcf.gz",
-    "bams"            : "{bam_dir}/{donor}/{sample}.bam",
+    "bam_folder"      : "{bam_dir}/{donor}",
     "output_folder"   : "/path/to/results",
     "resources_dir"   : "/path/to/resources",
 

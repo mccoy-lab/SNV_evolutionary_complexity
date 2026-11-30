@@ -34,7 +34,7 @@ if (params.help) {
         --manifest         CSV, one row per donor: dataset, donor, vcf_dir, bam_dir, sex, [age, normals,
                            exclude_libraries, ascat_mode, ascat_normal] (REQUIRED)
         --vcf_joint        Template of the joint VCF of a donor (default: ${params.vcf_joint})
-        --bams             Template of the BAM of a library (default: ${params.bams})
+        --bam_folder       Template of the folder searched for the BAM of each library (default: ${params.bam_folder})
         --output_folder    Output directory path (REQUIRED)
         --rescue_sites     Optional TSV (donor, chrom, pos, ref, alt) of SNVs added to the phylogenetic input
         --resources_dir    Where resources are downloaded to, or already are (default: ${params.resources_dir})

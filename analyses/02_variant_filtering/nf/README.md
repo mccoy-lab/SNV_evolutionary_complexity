@@ -184,7 +184,7 @@ All parameters have defaults in `nextflow.config`; runtime values go in a JSON p
 |---|---|
 | `manifest` | CSV with one row per donor (see [Donor manifest](#donor-manifest)) |
 | `vcf_joint` | Path template of each donor's joint (multiallelic) VCF from 01_data_preprocessing (default `{vcf_dir}/{donor}/{donor}.grch38.vcf.gz`) |
-| `bams` | Path template of one BAM per VCF sample, used by `mosdepth`, `ASCAT` and the read-level filter (default `{bam_dir}/{donor}/{sample}.bam`) |
+| `bam_folder` | Path template of the folder that holds a donor's BAMs, used by `mosdepth`, `ASCAT` and the read-level filter (default `{bam_dir}/{donor}`). The folder is searched recursively; the BAM of a sample is the one `.bam` file whose name holds the sample name as a whole word (`A_C1.bam`, `A_C1.sorted.bam`, `run1_A_C1-dedup.bam`, but not `A_C10.bam`). `<sample>.bam` wins; no match or several matches stop the run |
 | `output_folder` | Results directory |
 | `RESCUE_SITES` | Optional TSV of SNV alleles to add to the phylogenetic input, regardless of filtering outcomes (see [Site-wise override](#site-wise-override)) |
 | `resources_dir` | Where resources live (default `resources/` of the pipeline). Missing files are downloaded there once; files already in place are not downloaded again |
@@ -226,8 +226,9 @@ With the default templates, the row above expects this layout. `vcf_dir` and `ba
     ├── A_C1.bam
     ├── A_C1.bam.bai
     ├── ...
-    ├── A_buccal2.bam
-    └── A_buccal2.bam.bai
+    └── normals/                      # subfolders are searched too
+        ├── A_buccal2.sorted.bam      # any name holding the sample name and ending in .bam
+        └── A_buccal2.sorted.bam.bai
 ```
 
 Donors in the same dataset usually share `vcf_dir` and `bam_dir`, as in `params/manifest.csv`.

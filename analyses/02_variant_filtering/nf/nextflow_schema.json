@@ -22,10 +22,10 @@
           "default": "{vcf_dir}/{donor}/{donor}.grch38.vcf.gz",
           "description": "joint (multiallelic) VCF from 01_data_preprocessing"
         },
-        "bams": {
+        "bam_folder": {
           "type": "string",
-          "default": "{bam_dir}/{donor}/{sample}.bam",
-          "description": "one BAM per VCF sample"
+          "default": "{bam_dir}/{donor}",
+          "description": "folder searched (recursively) for the BAM of each VCF sample"
         },
         "output_folder": {
           "type": "string",

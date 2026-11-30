@@ -16,7 +16,10 @@ mkdir -p "$work"
 for d in d1 d2; do
     mkdir -p "$work/vcf/$d" "$work/bams/$d"
     touch "$work/vcf/$d/$d.grch38.vcf.gz" "$work/vcf/$d/$d.grch38.vcf.gz.tbi"
-    for s in cloneA cloneB nB nA1 nA2; do touch "$work/bams/$d/$s.bam"; done
+    # BAM names vary: only the sample name (as a whole word) and the .bam extension are required
+    touch "$work/bams/$d/cloneA.bam" "$work/bams/$d/cloneB.sorted.dedup.bam" "$work/bams/$d/run1_nB_markdup.bam"
+    mkdir -p "$work/bams/$d/nA"
+    touch "$work/bams/$d/nA/nA1.bam" "$work/bams/$d/nA/nA2-final.bam" "$work/bams/$d/nA/nA10.bam"
 done
 
 cat > "$work/manifest.csv" <<CSV
@@ -29,7 +32,7 @@ cat > "$work/params.json" <<JSON
 {
     "manifest": "$work/manifest.csv",
     "vcf_joint": "{vcf_dir}/{donor}/{donor}.grch38.vcf.gz",
-    "bams": "{bam_dir}/{donor}/{sample}.bam",
+    "bam_folder": "{bam_dir}/{donor}",
     "output_folder": "$work/results",
     "resources_dir": "$work/resources"
 }
