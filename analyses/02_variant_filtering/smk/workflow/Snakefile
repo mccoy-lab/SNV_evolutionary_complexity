@@ -1246,7 +1246,8 @@ rule snv_filter:
         settings = json.dumps(config["snv_filter"])
     threads: 4
     resources:
-        mem_mb = 16000,
+        # the gather step holds every site x clone genotype in memory; st1 and st2 exceeded 16 GB with the GIAB mask
+        mem_mb = lambda wc, attempt: 32000 * attempt,
         runtime = lambda wc, attempt: 120 * attempt
     log:
         "logs/snv_filter/{donor}.log"
