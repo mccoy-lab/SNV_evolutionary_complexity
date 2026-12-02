@@ -30,9 +30,11 @@ Every donor in `config.yaml` runs independently. The pipeline also records what 
 
 ### Pipeline stages
 
-1. **Setup.** Download the 1000 Genomes panel of normals (PON), the 1000G strict accessibility mask, the GATK hg38 VQSR bundle, the ASCAT hg38 references and the UCSC cytobands.
+1. **Setup.** Download the 1000 Genomes panel of normals (PON), the site mask (the GIAB GRCh38 low-mappability + segmental duplication regions, or the 1000G strict accessibility mask; `config['site_masks']['base']`), the GATK hg38 VQSR bundle, the ASCAT hg38 references and the UCSC cytobands.
 2. **VQSR** (`rule: vqsr_recalibrate`, `rule: vqsr_apply`). GATK VariantRecalibrator and ApplyVQSR on the joint (multiallelic) VCF. Skipped when `config['vqsr']['enabled']` is `false`, as it is in the shipped `config.yaml`; set it to `true` to run VQSR.
 3. **Site filter** (`rule: site_filter`). Initial removal of non-PASS records and records that start in the site mask. Logged as step `input_filter`.
+   - **Site mask** (`rule: site_mask_bed`). With `config['site_masks']['base']` `giab` (default), the GIAB v3.6 GRCh38 low-mappability + segmental duplication regions, plus every contig other than chr1–22, X and Y (~10% of the primary chromosomes). With `strict`, everything outside the 1000G strict mask's accessible regions (~26%). Any `config['site_masks']['extra_beds']` are added to either.
+   - The same mask sets the bases the coverage filter measures depth over and the loci ASCAT uses. In `giab` mode these files carry the mask's name (`results/site_mask.giab.bed`, `results/coverage_accessible.giab.bed`, `resources/ascat/loci_masked_giab/`), so runs with either mask can share a working directory.
 4. **Library coverage** (`rule: library_coverage`, `rule: coverage_collect`, `rule: coverage_filter_vcf`).
    - `mosdepth` measures each clone's median depth over the accessible autosomal bases. Clones below `config['coverage']['min_median_depth']` are dropped.
    - Dropped clones, every normal, and any `exclude_libraries` are pruned from the VCF.
@@ -333,6 +335,7 @@ flowchart TB
     subgraph downloads [Resources]
         direction LR
         download_1kgp_strict_mask
+        download_giab_mask
         download_gatk_bundle
         download_ascat_refs
         download_cytoband
@@ -340,6 +343,7 @@ flowchart TB
     end
 
     download_1kgp_strict_mask --> site_mask_bed
+    download_giab_mask --> site_mask_bed
     download_gatk_bundle --> vqsr_recalibrate
     vqsr_recalibrate --> vqsr_apply
     vqsr_apply --> site_filter

@@ -11,6 +11,7 @@ output_dir: results
 # Downloaded resources
 resources:
   strict_mask_url: "https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/working/20160622_genome_mask_GRCh38/StrictMask/20160622.allChr.mask.bed"   # BED of accessible bases; everything else is masked
+  giab_mask_url: "https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/genome-stratifications/v3.6/GRCh38@all/Union/GRCh38_alllowmapandsegdupregions.bed.gz"   # GIAB v3.6 low-mappability + segdup regions (to exclude)
   tgp_pon_url: "https://storage.googleapis.com/gatk-best-practices/somatic-hg38"
   gatk_bundle_url: "https://storage.googleapis.com/gcp-public-data--broad-references/hg38/v0"
   ascat_refs_url: "https://zenodo.org/records/14008443/files"   # ASCAT v3 hg38 WGS loci, alleles, GC and RT files
@@ -40,8 +41,12 @@ vqsr:
       dbsnp:    {file: Homo_sapiens_assembly38.dbsnp138.vcf,                                  index: Homo_sapiens_assembly38.dbsnp138.vcf.idx,                                  known: true,  training: false, truth: false, prior: 2}
   tranches: [100.0, 99.95, 99.9, 99.8, 99.7, 99.6, 99.5, 99.0, 90.0]
 
-# Records starting outside the 1000G strict mask, or in these extra BEDs (regions to exclude, not keep), are removed
+# Records starting in the site mask, or in these extra BEDs (regions to exclude, not keep), are removed.
+#   base: giab    GIAB GRCh38 low-mappability + segmental duplication regions, and every contig other than
+#                 chr1-22, X, Y (downloaded from giab_mask_url into resources/giab/)
+#   base: strict  everything outside the 1000G strict mask's accessible regions (~26% of chr1-22, X, Y)
 site_masks:
+  base: giab
   extra_beds: []
 
 # Site-wise override: SNV alleles known to be somatic, added to the phylogenetic input.
