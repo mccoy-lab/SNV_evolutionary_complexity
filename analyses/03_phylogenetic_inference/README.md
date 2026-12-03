@@ -110,6 +110,16 @@ RAxML-NG `--all` ML search (`rule: cellphy_ml`) on the VCF: tree search, bootstr
    - `ml_tree_length`, `mp_tree_length`: sums of branch lengths
    - `ml_parsimony`, `mp_parsimony`: Fitch scores of both topologies on the binary alignment, and `mpboot_score` as reported by MPBoot (the script warns if `mp_parsimony` differs from it)
    - `rf`, `rf_norm`: Robinson–Foulds distance between the unrooted topologies
+8. **Summary report** (`rule: summary_report`). One PDF for all donors, `summary/phylo_summary.pdf`:
+
+   - **Cover page:** one row per donor, with clones, VCF sites, RF distance, discordant clones, ΔlnL, KH and SH p-values, the better tree, and median support in each tree. Rows with SH p < 0.05 are in bold.
+   - **One page per donor:** a [`phytools::cophylo`](https://rdrr.io/cran/phytools/man/cophylo.html) plot of the pruned ML tree (FBP support) against the pruned MP tree (MPBoot support), beside the statistics from `compare_trees` and the share of present, absent and ambiguous calls in the binary alignment.
+     - `cophylo` rotates nodes to minimize crossing links.
+     - An orange branch marks a clade that is not in the other rooted tree.
+     - An orange link marks a clone whose sister group differs between the two trees; the cover page counts these as "discordant".
+     - Above 80 clones, tip labels are hidden and only support values are drawn.
+     - Each tree has its own scale bar in substitutions per site.
+     - `phytools` draws underscores in tip labels as spaces.
 
 ### Outputs
 
@@ -125,6 +135,7 @@ Under `results/` (`config['output_dir']`):
 | `{donor}/trees/{donor}.{ml,mp}.pruned.nwk` | rooted, outgroup dropped: input to [component 04](../04_stochastic_character_mapping) |
 | `{donor}/tree_test/{donor}.{ml,mp}.raxml.*` | current RAxML-NG refit for the tests: `siteLH`, `bestModel`, `log` |
 | `{donor}/trees/{donor}.tree_comparison.tsv`, `summary/tree_comparison.tsv` | tree comparison, per donor and for all donors |
+| `summary/phylo_summary.pdf` | summary report: cover page, then a cophylo plot and statistics per donor |
 
 Use the pruned trees with the VCF without the synthetic germline (`{donor}.grch38.snv_pass.vcf.gz`) for downstream analyses such as stochastic character mapping.
 
@@ -166,5 +177,6 @@ snakemake --configfile config.yaml --use-conda --cores 16 -p
 | `mpboot_build.yaml` | `build_mpboot` |
 | `raxml_ng.yaml` | `build_raxml_ng`, `site_lnl` |
 | `r_trees.yaml` | `root_and_prune`, `compare_trees` |
+| `r_report.yaml` | `summary_report` |
 
 `cellphy_ml`, `cellphy_mp` and `mpboot` run the submodule binaries and need no env.

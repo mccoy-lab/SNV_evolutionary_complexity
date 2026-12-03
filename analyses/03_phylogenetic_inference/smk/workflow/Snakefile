@@ -98,7 +98,8 @@ rule all:
     input:
         expand(f"{OUT}/{{donor}}/trees/{{donor}}.{{method}}.pruned.nwk", donor=DONORS, method=METHODS),
         expand(f"{OUT}/{{donor}}/trees/{{donor}}.{{method}}.rooted.nwk", donor=DONORS, method=METHODS),
-        f"{OUT}/summary/tree_comparison.tsv"
+        f"{OUT}/summary/tree_comparison.tsv",
+        f"{OUT}/summary/phylo_summary.pdf"
 
 ## -- setup -- ##
 
@@ -361,4 +362,33 @@ rule tree_summary:
     shell:
         """
         awk 'FNR > 1 || NR == 1' {input} > {output}
+        """
+
+def report_args(wc, input):
+    # donor, ML tree, MP tree, comparison TSV, alignment counts: five arguments per donor, in DONORS order
+    return " ".join(" ".join(group) for group in zip(DONORS, input.ml, input.mp, input.stats, input.counts))
+
+rule summary_report:
+    input:
+        ml = expand(rules.root_and_prune.output.pruned, donor=DONORS, method="ml"),
+        mp = expand(rules.root_and_prune.output.pruned, donor=DONORS, method="mp"),
+        stats = expand(rules.compare_trees.output[0], donor=DONORS),
+        counts = expand(rules.vcf_to_alignment.output.stats, donor=DONORS)
+    output:
+        f"{OUT}/summary/phylo_summary.pdf"
+    params:
+        script = f"{workflow.basedir}/scripts/summary_report.R",
+        args = report_args,
+        settings = lambda wc: (f"CellPhy {CP['model']}, bootstraps {CP['bs_trees']} \u00b7 MPBoot -bb {MPB['bb']} "
+                    f"\u00b7 RELL {TT['rell_reps']} \u00b7 seed {CP['seed']}"),  # function: braces in autoMRE{N}
+    resources:
+        mem_mb = 4000,
+        runtime = 60
+    log:
+        "logs/summary_report.log"
+    conda:
+        "envs/r_report.yaml"
+    shell:
+        """
+        Rscript {params.script} {output} '{params.settings}' {params.args} > {log} 2>&1
         """
