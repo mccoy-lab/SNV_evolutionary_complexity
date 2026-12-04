@@ -1,0 +1,7 @@
+name: phylo_bcftools
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - bcftools
+  - python>=3.9

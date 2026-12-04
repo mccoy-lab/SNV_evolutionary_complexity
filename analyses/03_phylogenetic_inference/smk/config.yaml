@@ -1,0 +1,48 @@
+# Input: one bgzipped VCF per donor with per-clone GT:AD:DP:PL, and an outgroup sample that is 0/0 at every site
+# (e.g. component 02's {donor}.grch38.snv_pass.synthetic_germline.vcf.gz). Set exactly one of:
+#   sample_sheet: CSV with donor, vcf and optional sex (see samples.example.csv)
+#   input_dir:    {input_dir}/{donor}/{donor}.vcf.gz; sex is inferred
+input:
+  sample_sheet: null
+  input_dir: null
+donors: []                        # optional subset of donors; empty runs all of them
+
+outgroup: synthetic_germline      # used for rooting only, then dropped
+
+output_dir: results
+
+# CellPhy (RAxML-NG fork, Linux binary from the ../cellphy submodule). Commands mirror `cellphy.sh FULL -a`
+# (without mutation mapping), with a fixed seed.
+cellphy:
+  raxml: ../cellphy/bin/raxml-ng-cellphy-linux
+  model: GT10+FO                  # what `cellphy.sh -a` uses for VCF input; genotype error comes from the PLs
+  bs_trees: autoMRE{200}          # arm 1 bootstraps: stop by the MRE criterion, at most 200
+  bs_metric: fbp,tbe              # Felsenstein and transfer bootstrap support
+  seed: 1
+  threads: 8
+
+# Tree tests (KH, SH) of the ML tree vs the MP topology
+tree_test:
+  raxml_ng_source: ../raxml-ng
+  rell_reps: 10000                # RELL bootstrap replicates (resampled sites)
+  seed: 1
+
+# Binary alignment for MPBoot: Sequoia's genotype calls from VAF = ALT reads (AD) / depth (DP), per clone and ALT allele.
+alignment:
+  vaf_absent: 0.1
+  vaf_present: 0.3
+
+# MPBoot (maximum parsimony), built from the ../mpboot submodule. 
+mpboot:
+  source: ../mpboot
+  simd: sse4                      # sse4 or avx; avx is faster but every node that runs it needs AVX
+  seed: 1
+  bb: 1000                        # ultrafast parsimony bootstrap replicates (>= 1000)
+  numpars: 100                    # initial parsimony trees (random stepwise addition + SPR)
+  toppars: 20                     # best initial trees refined further
+  numcand: 5                      # candidate trees kept during the search
+  spr_rad: 6                      # SPR radius
+  ratchet_iter: 1                 # iterations between two parsimony ratchets
+  ratchet_wgt: 1                  # weight added to each resampled character in a ratchet
+  ratchet_percent: 50             # share of characters resampled in a ratchet (%)
+  numstop: null                   # unsuccessful iterations before stopping; null = MPBoot's default, 100 * ceil((n_taxa - 1) / 100)

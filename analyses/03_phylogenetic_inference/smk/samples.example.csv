@@ -1,0 +1,3 @@
+donor,vcf,sex
+st1,/path/to/st1.vcf.gz,M
+st2,/path/to/st2.vcf.gz,auto

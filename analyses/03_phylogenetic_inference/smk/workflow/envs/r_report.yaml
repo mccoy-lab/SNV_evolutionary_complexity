@@ -1,0 +1,8 @@
+name: phylo_r_report
+channels:
+  - conda-forge
+dependencies:
+  - r-base
+  - r-ape
+  - r-phangorn
+  - r-phytools
