@@ -82,6 +82,11 @@ fmt_p <- function(p, reps = NULL) {
     formatC(p, format = "g", digits = 2)
 }
 fmt_pct <- function(x) if (is.na(x)) "NA" else sprintf("%.0f%%", 100 * x)
+# Tree with the higher lnL, flagged when the SH test does not separate the two trees
+higher_lnl <- function(s) {
+    tree <- toupper(s$test_better)
+    if (tree == "TIE" || is.na(s$sh_p) || s$sh_p < 0.05) tree else paste(tree, "(n.s.)")
+}
 med <- function(v) if (length(v)) median(v) else NA_real_
 share_ge <- function(v, t) if (length(v)) mean(v >= t) else NA_real_
 minus <- function(s) gsub("-", "−", s)
@@ -106,7 +111,7 @@ draw_cover <- function(chunk, page) {
                          "Tests use per-site log-likelihoods; p values are for ML and MP fitting equally well."),
          adj = c(0, 1), cex = 0.75, col = MUTED_COL)
 
-    cols <- c("Donor", "Clones", "VCF sites", "RF (norm)", "Discordant", "ΔlnL", "KH p (RELL)", "SH p", "Better",
+    cols <- c("Donor", "Clones", "VCF sites", "RF (norm)", "Discordant", "ΔlnL", "KH p (RELL)", "SH p", "Higher lnL",
               "Median support ML / MP")
     x <- c(0, 0.11, 0.2, 0.31, 0.42, 0.53, 0.63, 0.74, 0.83, 1)
     adj_x <- c(0, rep(1, 8), 1)
@@ -122,7 +127,7 @@ draw_cover <- function(chunk, page) {
                   sprintf("%d (%.2f)", as.integer(s$rf), s$rf_norm),
                   sprintf("%d / %d", sum(d$discordant), length(d$discordant)),
                   minus(fmt_num(s$test_delta_lnl)), fmt_p(s$kh_p_rell, s$rell_reps), fmt_p(s$sh_p, s$rell_reps),
-                  toupper(s$test_better),
+                  higher_lnl(s),
                   sprintf("%s / %s", fmt_int(med(d$support$ml)), fmt_int(med(d$support$mp))))
         y <- y0 - i * dy
         for (j in seq_along(vals)) {
@@ -130,7 +135,7 @@ draw_cover <- function(chunk, page) {
         }
     }
     text(0, y0 - (length(chunk) + 1.2) * dy,
-         paste0("Bold: SH p < 0.05. Discordant: clones whose sister group differs between the two rooted trees. ",
+         paste0("Bold: SH p < 0.05; n.s.: SH p ≥ 0.05. Higher lnL: the tree that fits better, whether or not significantly.\nDiscordant: clones whose sister group differs between the two rooted trees. ",
                 "ΔlnL = lnL(ML) − lnL(MP), from RAxML-NG site log-likelihoods."),
          adj = c(0, 1), cex = 0.65, col = MUTED_COL)
     footer(page, n_pages)
@@ -177,11 +182,16 @@ draw_stats <- function(d) {
     plot.window(c(0, 1), c(0, 1))
     s <- d$stats
     sig <- !is.na(s$sh_p) && s$sh_p < 0.05
-    # Headline: the better-fitting tree and whether the difference is significant
+    # Headline: the tree with the higher lnL, and whether the difference is significant
     rect(0, 0.9, 0.48, 1, col = "grey95", border = NA)
     rect(0.52, 0.9, 1, 1, col = "grey95", border = NA)
-    text(0.03, 0.975, "Better tree", adj = c(0, 1), cex = 0.75, col = MUTED_COL)
+    text(0.03, 0.975, "Higher lnL", adj = c(0, 1), cex = 0.75, col = MUTED_COL)
     text(0.03, 0.935, toupper(s$test_better), adj = c(0, 0.5), cex = 1.3, font = 2)
+    if (s$test_better != "tie") {
+        text(0.03 + strwidth(toupper(s$test_better), cex = 1.3, font = 2) + 0.02, 0.933,
+             if (sig) "(significant)" else "(not significant)", adj = c(0, 0.5), cex = 0.75,
+             col = if (sig) DISCORDANT_COL else MUTED_COL)
+    }
     text(0.55, 0.975, "SH p", adj = c(0, 1), cex = 0.75, col = MUTED_COL)
     text(0.55, 0.935, fmt_p(s$sh_p, s$rell_reps), adj = c(0, 0.5), cex = 1.3, font = 2,
          col = if (sig) DISCORDANT_COL else "black")
@@ -231,7 +241,7 @@ draw_cophylo <- function(d) {
     plot(obj, edge.col = edge_col, link.type = "straight", link.lwd = ifelse(disc, 1.3, 0.8), link.lty = ifelse(disc, "solid", "dashed"),
          link.col = ifelse(disc, DISCORDANT_COL, CONCORDANT_COL), fsize = fsize,
          ftype = if (show_tips) "reg" else "off", part = 0.42, lwd = 1.2, pts = FALSE,
-         scale.bar = bars)
+         scale.bar = bars, ylim = c(-0.1, 1.04))  # default top of 1 clips the top tip's label and support value
     # Scale-bar lengths: plot.cophylo draws the bars from x = -0.5 and to x = 0.5 at y = -0.05; each tree is scaled to
     # its own half of the plot
     text(-0.5, -0.07, sprintf("%g subs/site", bars[1]), adj = c(0, 1), cex = 0.65, col = MUTED_COL, xpd = NA)

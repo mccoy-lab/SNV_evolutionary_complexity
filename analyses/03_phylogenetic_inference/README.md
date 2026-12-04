@@ -112,7 +112,7 @@ RAxML-NG `--all` ML search (`rule: cellphy_ml`) on the VCF: tree search, bootstr
    - `rf`, `rf_norm`: Robinson–Foulds distance between the unrooted topologies
 8. **Summary report** (`rule: summary_report`). One PDF for all donors, `summary/phylo_summary.pdf`:
 
-   - **Cover page:** one row per donor, with clones, VCF sites, RF distance, discordant clones, ΔlnL, KH and SH p-values, the better tree, and median support in each tree. Rows with SH p < 0.05 are in bold.
+   - **Cover page:** one row per donor, with clones, VCF sites, RF distance, discordant clones, ΔlnL, KH and SH p-values, the tree with the higher log-likelihood (marked "n.s." when SH p ≥ 0.05), and median support in each tree. Rows with SH p < 0.05 are in bold.
    - **One page per donor:** a [`phytools::cophylo`](https://rdrr.io/cran/phytools/man/cophylo.html) plot of the pruned ML tree (FBP support) against the pruned MP tree (MPBoot support), beside the statistics from `compare_trees` and the share of present, absent and ambiguous calls in the binary alignment.
      - `cophylo` rotates nodes to minimize crossing links.
      - An orange branch marks a clade that is not in the other rooted tree.
