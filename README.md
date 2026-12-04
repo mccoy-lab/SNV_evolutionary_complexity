@@ -14,7 +14,7 @@ Each run processes a full cohort of clones derived from a single donor. This max
 ## Data acquisition
 
 1. [x] [DeBoy et al. 2023. *Familial clonal hematopoiesis in a long telomere syndrome*](https://www.nejm.org/doi/10.1056/NEJMoa2300503) - **Blood**, 3 donors, 150 clones
-2. [x] Schratz et al. *in prep* - **Blood**, 5 donors, ~300 clones
+2. [x] [Schratz et al. 2026. *Parallel evolution of TERT promoter mutations in human hematopoietic stem cells*](https://doi.org/10.1016/j.stem.2026.11.011) - **Blood**, 5 donors, ~300 clones
 3. [x] [Mitchell et al. 2022. *Clonal hynamics of haematopoiesis across the human lifespan*](https://www.nature.com/articles/s41586-022-04786-y) - **Blood**, 10 donors, 3579 clones
    - There are some inconsistencies between the metadata distributed with the sequence libraries and those reflected in the paper. If any of the following are true, they're omitted from the study:
      - Some samples are associated with >1 individual.
