@@ -1,14 +1,12 @@
-# SNV_evolutionary_complexity
+# Modeling complex somatic mutation histories
 
-Detection of complex ancestries among somatic mutations in clone-based WGS data.
+This repository documents the bioinformatic pipelines used to detect somatic single nucleotide variats that violate the infinite sites model of evolution. 
 
 ## Project overview
 
-Each run processes a full cohort of clones derived from a single donor. This maximizes the actionable output without over-burdening computational resources.
-
 1. **Data preprocessing:** *Variant calling from clone-based WGS data*
-2. **Somatic variant filtering:** *Isolation of somatic variants from multi-sample VCF*
-3. **Phylogenetic inference:** *Reconstructing phylogenetic history using SNVs*
+2. **Somatic variant filtering:** *Isolation of somatic variants from multi-sample VCFs*
+3. **Phylogenetic inference:** *Reconstructing phylogenetic histories using SNVs*
 4. **Stochastic character mapping:** *Infer evolutionary history of each somatic SNV*
 
 ## Data acquisition
