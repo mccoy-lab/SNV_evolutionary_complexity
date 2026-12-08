@@ -1,5 +1,9 @@
 ## nf-scWGS-pp: data preprocessing pipeline
 
+![Data preprocessing pipeline](01_data_preprocessing_pipeline.png)
+
+Pipeline diagram made with [slitherFlow](https://github.com/mikemartinez99/slitherFlow).
+
 This module implements a Nextflow DSL2 pipeline that turns a directory of per-clone BAM files from a single donor into a joint-genotyped, GRCh38, split-multiallelic VCF.
 
 ### Pipeline stages

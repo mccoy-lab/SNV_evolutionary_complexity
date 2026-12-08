@@ -1,5 +1,9 @@
 ## Phylogenetic inference
 
+![Phylogenetic inference pipeline](03_phylogenetic_inference_pipeline.png)
+
+Pipeline diagram made with [slitherFlow](https://github.com/mikemartinez99/slitherFlow).
+
 This directory contains a Snakemake pipeline ([`smk/`](smk)) that infers two trees for each donor from the somatic SNVs that pass [component 02](../02_variant_filtering):
 
 1. **ML tree (`ml`):** a [`CellPhy`](https://github.com/amkozlov/cellphy) maximum-likelihood search under the GT10 model, with bootstraps.

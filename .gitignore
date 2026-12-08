@@ -13,3 +13,4 @@ results/
 tmp/
 slurm_logs/
 scratch/
+figures/
